@@ -17,6 +17,8 @@ export class ApiError extends Error {
   }
 }
 
+export class NetworkError extends Error {}
+
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -28,7 +30,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
       headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...options.headers },
     });
   } catch {
-    throw new Error('Нет соединения с сервером. Проверьте, что сервер MEDCORE запущен.');
+    throw new NetworkError('Не удалось связаться с MEDCORE. Проверьте подключение к интернету и повторите попытку.');
   }
   if (!response.ok) {
     const problem = await response.json().catch(() => ({})) as ProblemDetails;
