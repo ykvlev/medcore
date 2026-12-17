@@ -1,3 +1,4 @@
+import { SpecialtyConditions } from '../components/SpecialtyConditions';
 import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
@@ -348,8 +349,8 @@ function EmployeeCardBody({ card, employeeId, canManage }: { card: EmployeeCard;
         <Badge status={card.employee.isActive ? 'active' : 'archived'}>{card.employee.isActive ? 'Работает' : 'Неактивен'}</Badge>
       </div>
       <dl className="emp-facts">
-        <div><dt><CalendarDays size={14} /> Дата рождения</dt><dd>{date(card.employee.birthDate)}</dd></div>
-        <div><dt><Phone size={14} /> Телефон</dt><dd>{card.employee.phone || 'Не указан'}</dd></div>
+        {canManage && <div><dt><CalendarDays size={14} /> Дата рождения</dt><dd>{date(card.employee.birthDate)}</dd></div>}
+        {canManage && <div><dt><Phone size={14} /> Телефон</dt><dd>{card.employee.phone || 'Не указан'}</dd></div>}
         <div><dt><Building2 size={14} /> Текущее учреждение</dt><dd>{card.employee.organizationName || 'Не указано'}</dd></div>
         <div><dt><Briefcase size={14} /> Работает с</dt><dd>{hiredAt ? date(hiredAt) : '—'}</dd></div>
       </dl>
@@ -464,7 +465,7 @@ export function EmployeesPage() {
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState<'create' | number | null>(null);
   const canManage = !!user && hasRole(user.roles, ['organization_admin', 'chief_physician', 'deputy_chief_physician']);
-  const canViewCard = !!user && hasRole(user.roles, ['organization_admin', 'doctor', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
+  const canViewCard = !!user && hasRole(user.roles, ['organization_admin', 'registrar', 'doctor', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
   useEffect(() => {
     const timer = setTimeout(() => { setSearch(searchInput.trim()); setPage(1); }, 300);
     return () => clearTimeout(timer);
@@ -522,9 +523,12 @@ export function EmployeesPage() {
       <PageHeading
         eyebrow="Кадры / Реестр"
         title="Персонал"
-        description="Сотрудники, специальности, трудоустройства и назначения консультаций"
+        description={user?.roles.includes('head_of_department') && !canManage
+          ? 'Врачи с назначениями в отделении и сотрудники с правами на это отделение'
+          : 'Сотрудники, специальности, трудоустройства и назначения консультаций'}
         action={canManage && <Button onClick={() => setDialog('create')}><Plus size={17} /> Добавить сотрудника</Button>}
       />
+    <SpecialtyConditions />
       <Panel className="employees-panel">
         <div className="table-toolbar table-toolbar-wrap emp-toolbar">
           <div className="search-field">

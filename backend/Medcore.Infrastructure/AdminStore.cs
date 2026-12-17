@@ -201,6 +201,14 @@ public sealed partial class MedcoreStore
                 added.Select(role => "+" + role).Concat(removed.Select(role => "-" + role)).ToArray(),
                 requestId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        Interlocked.Increment(ref accessGeneration);
+    }
+
+    public async Task<object> AdminLaboratoriesAsync(UserAccess access, CancellationToken ct)
+    {
+        RequireSystemAdmin(access);
+        var items = await RowsAsync("SELECT id, name FROM project.laboratories WHERE is_active ORDER BY name", new(), ct);
+        return new { items };
     }
 
     private static void RequireSystemAdmin(UserAccess access)
@@ -242,6 +250,14 @@ public sealed partial class MedcoreStore
                 && (assignment.OrganizationId is not null || assignment.LaboratoryId is not null
                     || assignment.DepartmentId is not null))
                 throw new ApplicationFault(400, "Системный администратор не имеет области действия");
+            if (code == "lab_staff" && assignment.LaboratoryId is null)
+                throw new ApplicationFault(400, "Для сотрудника лаборатории выберите лабораторию");
+            if (code is ("doctor" or "registrar" or "organization_admin" or "analyst" or "chief_physician"
+                    or "deputy_chief_physician" or "head_of_department") && assignment.OrganizationId is null)
+                throw new ApplicationFault(400, "Выберите учреждение для каждой назначенной роли");
+            if (code == "head_of_department" && (assignment.DepartmentId is null ||
+                    result.Any(role => role.Code == "head_of_department")))
+                throw new ApplicationFault(400, "Для заведующего выберите одно отделение");
             if (assignment.DepartmentId is not null)
             {
                 // department_id в user_organization_scopes разрешён только заведующему.

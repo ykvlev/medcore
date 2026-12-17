@@ -37,9 +37,11 @@ public sealed partial class MedcoreStore
             ["from_date"] = periodFrom,
             ["to_date"] = periodTo,
             ["orgs"] = await ReportOrganizationIdsAsync(access, cancellationToken),
-            // Министр и губернатор получают сводные строки без персональных полей пациента.
-            ["personal"] = !AccessPolicies.CanReadAllOrganizations(access)
+            ["department"] = AccessPolicies.DepartmentScope(access) ?? 0L,
+            ["personal"] = AccessPolicies.CanReadNamedReports(access)
         };
+        if (!AccessPolicies.CanReadNamedReports(access) && normalized is ("hospitalizations" or "surgeries" or "doctors"))
+            return await AggregateActivityReportAsync(normalized, parameters, periodFrom, periodTo, cancellationToken);
         return normalized switch
         {
             "occupancy" => await OccupancyReportAsync(parameters, periodFrom, periodTo, cancellationToken),
@@ -49,6 +51,67 @@ public sealed partial class MedcoreStore
             "surgeries" => await SurgeriesReportAsync(parameters, periodFrom, periodTo, cancellationToken),
             _ => await LaboratoryReportAsync(parameters, periodFrom, periodTo, cancellationToken)
         };
+    }
+
+    // Агрегируем на стороне БД до передачи данных приложению и экспортёрам.
+    private async Task<ReportResult> AggregateActivityReportAsync(string kind,
+        Dictionary<string, object?> parameters, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        const string bounds = """
+            WITH period AS (
+                SELECT (@from_date::timestamp AT TIME ZONE 'Europe/Moscow') AS starts,
+                       ((@to_date::date + 1)::timestamp AT TIME ZONE 'Europe/Moscow') AS ends
+            )
+            """;
+        var (sql, columns) = kind switch
+        {
+            "hospitalizations" => ("""
+                SELECT o.name AS organization, d.name AS department, count(*) AS admissions,
+                    count(*) FILTER (WHERE h.discharged_at IS NOT NULL) AS discharged
+                FROM project.hospitalizations h
+                JOIN project.departments d ON d.id = h.department_id
+                JOIN project.buildings bu ON bu.id = d.building_id
+                JOIN project.medical_organizations o ON o.id = bu.hospital_id
+                CROSS JOIN period p
+                WHERE o.id = ANY(@orgs) AND (@department = 0 OR d.id = @department)
+                  AND h.status <> 'cancelled' AND h.admitted_at >= p.starts AND h.admitted_at < p.ends
+                GROUP BY o.id, d.id ORDER BY o.name, d.name
+                """, Columns(("organization", "Учреждение"), ("department", "Отделение"),
+                    ("admissions", "Поступило"), ("discharged", "Из них выписано"))),
+            "surgeries" => ("""
+                SELECT o.name AS organization, count(*) AS surgeries,
+                    count(*) FILTER (WHERE s.outcome IN ('survived','fatal')) AS completed,
+                    count(*) FILTER (WHERE s.outcome = 'fatal') AS fatal
+                FROM project.surgeries s
+                JOIN project.medical_cases c ON c.id = s.case_id
+                JOIN project.medical_organizations o ON o.id = c.organization_id
+                CROSS JOIN period p
+                WHERE o.id = ANY(@orgs) AND s.outcome <> 'cancelled'
+                  AND s.started_at >= p.starts AND s.started_at < p.ends
+                GROUP BY o.id ORDER BY o.name
+                """, Columns(("organization", "Учреждение"), ("surgeries", "Операции"),
+                    ("completed", "Завершено"), ("fatal", "Летальные исходы"))),
+            "doctors" => ("""
+                SELECT o.name AS organization,
+                    (SELECT count(DISTINCT em.employee_id) FROM project.employments em
+                     JOIN project.doctors d ON d.employee_id = em.employee_id
+                     WHERE em.organization_id = o.id AND daterange(em.started_on, em.ended_on, '[)')
+                       && daterange(@from_date::date, @to_date::date + 1, '[)')) AS doctors,
+                    (SELECT count(*) FROM project.appointments a JOIN project.medical_cases c ON c.id = a.case_id
+                     WHERE c.organization_id = o.id AND a.status = 'completed'
+                       AND a.completed_at >= p.starts AND a.completed_at < p.ends) AS visits,
+                    (SELECT count(*) FROM project.surgeries s JOIN project.medical_cases c ON c.id = s.case_id
+                     WHERE c.organization_id = o.id AND s.outcome IN ('survived','fatal')
+                       AND s.started_at >= p.starts AND s.started_at < p.ends) AS surgeries
+                FROM project.medical_organizations o CROSS JOIN period p
+                WHERE o.id = ANY(@orgs) ORDER BY o.name
+                """, Columns(("organization", "Учреждение"), ("doctors", "Врачей за период"),
+                    ("visits", "Приёмов"), ("surgeries", "Операций"))),
+            _ => throw new ApplicationFault(404, "Неизвестный отчёт")
+        };
+        var rows = Project(columns, await RowsAsync(bounds + "\n" + sql, parameters, ct));
+        var (first, last) = PeriodLabels(from, to);
+        return new ReportResult(kind, ReportTitles[kind], first, last, columns, rows, Totals(rows));
     }
 
     private static (DateOnly From, DateOnly To) ResolveReportPeriod(DateOnly? from, DateOnly? to)
@@ -119,7 +182,7 @@ public sealed partial class MedcoreStore
                 JOIN project.medical_organizations o ON o.id = bu.hospital_id
                 LEFT JOIN project.wards w ON w.department_id = d.id
                 LEFT JOIN project.beds b ON b.ward_id = w.id
-                WHERE o.id = ANY(@orgs)
+                WHERE o.id = ANY(@orgs) AND (@department = 0 OR d.id = @department)
                 GROUP BY o.id, o.name, d.id, d.name
             ), period AS (
                 SELECT b.starts, b.ends,

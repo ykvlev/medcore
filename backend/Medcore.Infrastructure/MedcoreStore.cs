@@ -182,7 +182,11 @@ public sealed partial class MedcoreStore(MedcoreDbContext dbContext, NpgsqlDataS
         return access;
     }
 
-    private static string AccessCacheKey(string tokenHash) => "medcore:access:" + tokenHash;
+    // На единственном экземпляре API прежние права недоступны сразу после изменения ролей.
+    // Даже запрос, начатый до фиксации изменений, заполнит только старое поколение кеша.
+    private static long accessGeneration;
+    private static string AccessCacheKey(string tokenHash) =>
+        $"medcore:access:{Interlocked.Read(ref accessGeneration)}:{tokenHash}";
 
     public async Task LogoutAsync(string? token, long userId, string requestId, CancellationToken cancellationToken)
     {

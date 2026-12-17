@@ -68,25 +68,6 @@ public sealed partial class MedcoreStore
             schedule.cabinet
         """;
 
-    // Пациент доступен пользователю, если он доступен по общим правилам либо
-    // прикреплён к поликлинике (или больнице) области приёма или имеет там открытый
-    // случай: администратор организации не читает карточки, но записать пациента может.
-    // Свойство, а не поле: PatientAccessSql объявлен в другом файле частичного класса,
-    // и порядок инициализации статических полей между файлами не гарантирован.
-    private static string AppointmentPatientSql => $"""
-        (({PatientAccessSql})
-         OR EXISTS (SELECT 1 FROM project.patient_attachments pa
-             WHERE pa.patient_id = p.id AND pa.started_at <= CURRENT_TIMESTAMP
-               AND (pa.ended_at IS NULL OR pa.ended_at > CURRENT_TIMESTAMP)
-               AND (pa.polyclinic_id = ANY(@appointment_orgs)
-                    OR EXISTS (SELECT 1 FROM project.polyclinics pc
-                        WHERE pc.organization_id = pa.polyclinic_id
-                          AND pc.hospital_id = ANY(@appointment_orgs))))
-         OR EXISTS (SELECT 1 FROM project.medical_cases mc
-             WHERE mc.patient_id = p.id AND mc.organization_id = ANY(@appointment_orgs)
-               AND mc.status = 'open'))
-        """;
-
     private const string ScheduleFromSql = """
         FROM project.doctor_schedules schedule
         JOIN project.doctors d ON d.employee_id = schedule.doctor_id
@@ -226,7 +207,8 @@ public sealed partial class MedcoreStore
         if (normalizedStatus is not null && Array.IndexOf(AppointmentStatuses, normalizedStatus) < 0)
             throw new ApplicationFault(422, "Статус записи: booked, completed или cancelled");
         var parameters = AccessParameters(access);
-        parameters["appointment_orgs"] = AccessPolicies.AppointmentOrganizationIds(access);
+        parameters["appointment_orgs"] = access.OrganizationIdsFor("registrar")
+            .Concat(AccessPolicies.HospitalReadOrganizationIds(access)).Distinct().ToArray();
         parameters["appointment_date"] = date;
         parameters["status"] = normalizedStatus;
         parameters["patient"] = patientId is > 0 ? patientId.Value : null;
@@ -234,7 +216,8 @@ public sealed partial class MedcoreStore
         var rows = await RowsAsync($"""
             {AppointmentSelectSql}
             {AppointmentFromSql}
-            WHERE s.organization_id = ANY(@appointment_orgs)
+            WHERE (s.organization_id = ANY(@appointment_orgs)
+                   OR (s.doctor_id = @employee AND s.organization_id = ANY(@doctor_orgs)))
               AND s.status <> 'free'
               AND (@appointment_date::date IS NULL
                    OR (s.starts_at AT TIME ZONE 'Europe/Moscow')::date = @appointment_date::date)
@@ -261,7 +244,7 @@ public sealed partial class MedcoreStore
         parameters["slot"] = request.SlotId;
         parameters["referral"] = request.ReferralId is > 0 ? request.ReferralId.Value : null;
 
-        if (await RowsAsync($"SELECT p.id FROM project.patients p WHERE p.id = @patient AND ({AppointmentPatientSql})",
+        if (await RowsAsync($"SELECT p.id FROM project.patients p WHERE p.id = @patient AND ({PatientAccessSql})",
                 parameters, cancellationToken) is { Count: 0 })
             throw new ApplicationFault(404, "Пациент не найден в доступной области");
         var slots = await RowsAsync("""
@@ -323,6 +306,11 @@ public sealed partial class MedcoreStore
         parameters["manage_orgs"] = AccessPolicies.AppointmentManagerOrganizationIds(access);
         parameters["slot"] = slotId;
         parameters["status"] = status;
+        if (status == "completed" && !AccessPolicies.CanCompleteAppointment(access))
+            throw new ApplicationFault(403, "Подтвердить приём может только врач, указанный в талоне");
+        parameters["cancel_orgs"] = status == "completed" ? Array.Empty<long>() :
+            new[] { "registrar", "chief_physician", "deputy_chief_physician" }
+                .SelectMany(access.OrganizationIdsFor).Distinct().ToArray();
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         await SetAuditContext(connection, transaction, access, requestId, cancellationToken);
@@ -331,6 +319,7 @@ public sealed partial class MedcoreStore
             var rows = await TxRowsAsync(connection, transaction, """
                 SELECT s.id, s.status FROM project.appointment_slots s
                 WHERE s.id = @slot AND s.organization_id = ANY(@manage_orgs)
+                  AND (s.organization_id = ANY(@cancel_orgs) OR (s.doctor_id = @employee AND s.organization_id = ANY(@doctor_orgs)))
                 FOR UPDATE OF s
                 """, parameters, cancellationToken);
             if (rows.Count == 0) throw new ApplicationFault(404, "Запись не найдена в доступной области");

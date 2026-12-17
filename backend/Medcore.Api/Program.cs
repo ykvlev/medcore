@@ -253,6 +253,10 @@ api.MapPost("/patients/{id:long}/diagnoses", async (long id, AddDiagnosisRequest
     var diagnosisId = await store.AddDiagnosisAsync(Access(context), id, request, context.TraceIdentifier, ct);
     return Results.Created($"/api/patients/{id}/diagnoses/{diagnosisId}", new { id = diagnosisId });
 });
+api.MapClinicalEndpoints();
+api.MapLabSetupEndpoints();
+api.MapPatientLifecycleEndpoints();
+api.MapSpecialtyConditions();
 OrganizationEndpoints.Map(api);
 EmployeeEndpoints.Map(api);
 HospitalizationEndpoints.Map(api);

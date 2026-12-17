@@ -16,19 +16,33 @@ export function useAuth() {
 export function AuthProvider({ children }: PropsWithChildren) {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['auth', 'me'], queryFn: async ({ signal }) => {
-    try { return await api<CurrentUser>('/auth/me', { signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]) }); }
+    try {
+      const current = await api<CurrentUser>('/auth/me', { signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]) });
+      const previous = client.getQueryData<CurrentUser>(['auth', 'me']);
+      if (previous && JSON.stringify(previous) !== JSON.stringify(current)) {
+        client.removeQueries({ predicate: entry => entry.queryKey[0] !== 'auth' });
+      }
+      return current;
+    }
     catch (error) { if (error instanceof ApiError && error.status === 401) return null; throw error; }
   },
     retry: (count, error) => count < 2 && (error instanceof NetworkError || (error instanceof ApiError && [502, 503, 504].includes(error.status))),
     retryDelay: 3500,
-    staleTime: Infinity,
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
   });
   useEffect(() => {
-    function expired() { client.clear(); client.setQueryData(['auth', 'me'], null); }
+    function expired() { client.removeQueries({ predicate: entry => entry.queryKey[0] !== 'auth' }); client.setQueryData(['auth', 'me'], null); }
     window.addEventListener('medcore:session-expired', expired);
     return () => window.removeEventListener('medcore:session-expired', expired);
   }, [client]);
-  const logoutMutation = useMutation({ mutationFn: () => api<void>('/auth/logout', { method: 'POST' }), onSuccess: () => { client.clear(); client.setQueryData(['auth', 'me'], null); } });
+  const logoutMutation = useMutation({
+    mutationFn: () => api<void>('/auth/logout', { method: 'POST' }),
+    onSuccess: () => {
+      client.removeQueries({ predicate: entry => entry.queryKey[0] !== 'auth' });
+      client.setQueryData(['auth', 'me'], null);
+    },
+  });
   async function login(input: { login: string; password: string }) {
     const user = await api<CurrentUser>('/auth/login', { method: 'POST', body: JSON.stringify(input) });
     // Сбрасываем данные предыдущей сессии, но не сам запрос пользователя:

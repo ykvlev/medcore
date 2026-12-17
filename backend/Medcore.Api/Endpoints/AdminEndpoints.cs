@@ -9,6 +9,8 @@ public static class AdminEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)
     {
+        api.MapGet("/admin/laboratories", async (HttpContext context, MedcoreStore store, CancellationToken ct) =>
+            Results.Ok(await store.AdminLaboratoriesAsync(Access(context), ct)));
         api.MapGet("/admin/users", async (HttpContext context, MedcoreStore store, string? search,
                 CancellationToken ct) =>
                 Results.Ok(new { items = await store.AdminUsersAsync(Access(context), search, ct) }))

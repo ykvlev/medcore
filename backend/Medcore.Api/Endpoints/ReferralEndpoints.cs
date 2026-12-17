@@ -28,7 +28,7 @@ public static class ReferralEndpoints
                 statusCode: StatusCodes.Status422UnprocessableEntity, title: "Проверьте данные направления");
             var id = await store.CreateReferralAsync(Access(context), request, context.TraceIdentifier, ct);
             return Results.Created($"/api/referrals/{id}", new { id });
-        }).WithSummary("Оформление направления: врач по своим случаям, регистратор по своей организации");
+        }).WithSummary("Оформление направления врачом");
 
         api.MapPatch("/referrals/{id:long}/status", async (long id, ReferralStatusRequest request,
             HttpContext context, MedcoreStore store, CancellationToken ct) =>

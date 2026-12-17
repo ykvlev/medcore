@@ -47,37 +47,6 @@ public sealed partial class MedcoreStore
     private static DateOnly ReferralToday() =>
         DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(3)).DateTime);
 
-    // Случай доступен регистратору в его организации, врачу — по своим случаям,
-    // больничным ролям — в области своей больницы, включая случаи её госпитализаций
-    // (то же правило, что в карточке пациента).
-    private static string ReferralCasePredicate(UserAccess access)
-    {
-        var clauses = new List<string>();
-        if (access.HasRole("registrar")) clauses.Add("c.organization_id = ANY(@reg_orgs)");
-        if (access.HasRole("doctor") && access.EmployeeId.HasValue) clauses.Add($"({CareCaseSql})");
-        if (AccessPolicies.IsHospitalReader(access))
-            clauses.Add("""
-                (c.organization_id = ANY(@hospital_orgs)
-                 OR EXISTS (SELECT 1 FROM project.hospitalizations h
-                     JOIN project.departments hd ON hd.id = h.department_id
-                     JOIN project.buildings hb ON hb.id = hd.building_id
-                     WHERE h.case_id = c.id AND hb.hospital_id = ANY(@hospital_orgs)))
-                """);
-        if (clauses.Count == 0)
-            throw new ApplicationFault(403, "Оформление направления недоступно вашей роли");
-        return string.Join(" OR ", clauses);
-    }
-
-    private static long[] ReferralCaseOrganizations(UserAccess access)
-    {
-        var organizations = new List<long>();
-        if (access.HasRole("registrar")) organizations.AddRange(access.OrganizationIdsFor("registrar"));
-        if (access.HasRole("doctor")) organizations.AddRange(access.OrganizationIdsFor("doctor"));
-        if (AccessPolicies.IsHospitalReader(access))
-            organizations.AddRange(AccessPolicies.HospitalReadOrganizationIds(access));
-        return organizations.Distinct().ToArray();
-    }
-
     private static ReferralRow ToReferralRow(Dictionary<string, object?> row) => new(
         (long)row["id"]!, (long)row["patientId"]!, (string)row["patientName"]!,
         (string)row["referralType"]!, (long)row["hospitalId"]!, (string)row["hospitalName"]!,
@@ -169,7 +138,7 @@ public sealed partial class MedcoreStore
     {
         if (!AccessPolicies.CanCreateReferral(access))
             throw new ApplicationFault(403,
-                "Направление оформляет врач, регистратор или управленческая роль больницы");
+                "Направление оформляет врач");
         var patientId = request.PatientId;
         if (patientId <= 0) throw new ApplicationFault(422, "Укажите пациента");
         // hospitalId и targetHospitalId — одно и то же значение под двумя именами.
@@ -194,7 +163,7 @@ public sealed partial class MedcoreStore
         parameters["hospital"] = hospitalId;
         parameters["specialization"] = request.SpecializationId!.Value;
         parameters["target_doctor"] = targetDoctorId;
-        parameters["case_orgs"] = ReferralCaseOrganizations(access);
+        parameters["case_orgs"] = access.OrganizationIdsFor("doctor");
 
         // Справочные проверки и членство врача уходят одним пакетом.
         var lookups = await BatchRowsAsync([
@@ -220,7 +189,7 @@ public sealed partial class MedcoreStore
         if (isDoctor && lookups[3].Count == 0)
             throw new ApplicationFault(403, "Учётная запись врача не связана со справочником врачей");
 
-        var casePredicate = ReferralCasePredicate(access);
+        var casePredicate = CareCaseSql;
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         await SetAuditContext(connection, transaction, access, requestId, cancellationToken);
@@ -312,8 +281,7 @@ public sealed partial class MedcoreStore
 
             parameters["case"] = caseId;
             parameters["case_org"] = caseOrganizationId;
-            parameters["referring"] = await ResolveReferralDoctorAsync(connection, transaction, access,
-                parameters, targetDoctorId, cancellationToken);
+            parameters["referring"] = access.EmployeeId!.Value;
             parameters["reason"] = reason;
             parameters["type"] = referralType;
             parameters["valid_until"] = request.ValidUntil;
@@ -336,48 +304,6 @@ public sealed partial class MedcoreStore
         }
     }
 
-    // referring_doctor_id обязателен по схеме: врач оформляет от своего имени, а для
-    // регистратора и больничных ролей берётся врач, лечивший пациента в этой организации;
-    // если истории нет — целевой врач из запроса.
-    private static async Task<long> ResolveReferralDoctorAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, UserAccess access, Dictionary<string, object?> parameters,
-        long targetDoctorId, CancellationToken cancellationToken)
-    {
-        if (access.HasRole("doctor") && access.EmployeeId.HasValue) return access.EmployeeId.Value;
-        var related = await TxRowsAsync(connection, transaction, """
-            SELECT related.doctor_id AS "doctorId", max(related.at) AS "lastAt"
-            FROM (
-                SELECT cd.doctor_id, cd.recorded_at AS at
-                FROM project.case_diagnoses cd
-                JOIN project.medical_cases c ON c.id = cd.case_id
-                WHERE c.patient_id = @patient AND c.organization_id = @case_org
-                UNION ALL
-                SELECT me.doctor_id, me.recorded_at
-                FROM project.medical_record_entries me
-                JOIN project.medical_cases c ON c.id = me.case_id
-                WHERE c.patient_id = @patient AND c.organization_id = @case_org
-                UNION ALL
-                SELECT ad.doctor_id, a.scheduled_at
-                FROM project.appointments a
-                JOIN project.appointment_doctors ad ON ad.appointment_id = a.id
-                JOIN project.medical_cases c ON c.id = a.case_id
-                WHERE c.patient_id = @patient AND c.organization_id = @case_org
-                UNION ALL
-                SELECT r.referring_doctor_id, r.issued_at
-                FROM project.referrals r
-                JOIN project.medical_cases c ON c.id = r.case_id
-                WHERE c.patient_id = @patient AND c.organization_id = @case_org
-            ) related
-            GROUP BY related.doctor_id
-            ORDER BY "lastAt" DESC, related.doctor_id DESC
-            LIMIT 1
-            """, parameters, cancellationToken);
-        if (related.Count == 1) return (long)related[0]["doctorId"]!;
-        if (targetDoctorId > 0) return targetDoctorId;
-        throw new ApplicationFault(409,
-            "Укажите целевого врача: в истории пациента нет врача этой организации, чтобы указать направившего");
-    }
-
     // ---------- Статус ----------
 
     public async Task ChangeReferralStatusAsync(UserAccess access, long id, ReferralStatusRequest request,
@@ -390,7 +316,7 @@ public sealed partial class MedcoreStore
             throw new ApplicationFault(422, "Статус направления: scheduled, completed или cancelled");
         var parameters = AccessParameters(access);
         parameters["id"] = id;
-        parameters["referral_orgs"] = AccessPolicies.ReferralOrganizationIds(access);
+        parameters["referral_orgs"] = access.OrganizationIdsFor("registrar");
         parameters["status"] = status;
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);

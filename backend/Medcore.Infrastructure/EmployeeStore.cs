@@ -30,6 +30,23 @@ public sealed partial class MedcoreStore
         : AccessPolicies.IsHospitalReader(access) ? AccessPolicies.HospitalReadOrganizationIds(access)
         : access.OrganizationIds;
 
+    // Прямой штатной привязки к отделению нет. Показываем заведующему
+    // только подтверждённые назначения и сотрудников с областью отделения.
+    private static long StaffDepartment(UserAccess access) =>
+        access.HasRole("head_of_department") && !AccessPolicies.CanManageEmployees(access)
+            ? access.DepartmentId ?? -1 : 0;
+
+    private const string DepartmentStaff = """
+        (@staff_department=0 OR EXISTS (
+            SELECT 1 FROM project.attending_physician_history ah
+            JOIN project.hospitalizations h ON h.id=ah.hospitalization_id
+            WHERE ah.doctor_id=e.id AND h.department_id=@staff_department)
+         OR EXISTS (
+            SELECT 1 FROM project.user_organization_scopes us
+            JOIN project.users u ON u.id=us.user_id
+            WHERE u.employee_id=e.id AND us.department_id=@staff_department))
+        """;
+
     private static bool CanReadEmployeeCard(UserAccess access) => AccessPolicies.CanReadEmployees(access);
 
     private async Task<bool> ManagesDoctorAsync(UserAccess access, long doctorId, CancellationToken cancellationToken)
@@ -85,8 +102,10 @@ public sealed partial class MedcoreStore
             ["specialty"] = specialtyId ?? 0L,
             ["search"] = string.IsNullOrWhiteSpace(search) ? null : Pattern(search)
         };
-        var total = (long)(await RowsAsync("""
-            SELECT count(*)::bigint AS total FROM project.employees e
+        parameters["limit"] = pageSize;
+        parameters["offset"] = (page - 1) * pageSize;
+        parameters["staff_department"] = StaffDepartment(access);
+        var predicate = $"""
             WHERE (@all OR EXISTS (SELECT 1 FROM project.employments em
                     WHERE em.employee_id = e.id AND em.organization_id = ANY(@orgs)))
               AND (@organization = 0 OR EXISTS (SELECT 1 FROM project.employments em
@@ -94,10 +113,11 @@ public sealed partial class MedcoreStore
               AND (@specialty = 0 OR EXISTS (SELECT 1 FROM project.doctor_specialties ds
                     WHERE ds.doctor_id = e.id AND ds.specialty_id = @specialty))
               AND (@search IS NULL OR concat_ws(' ', e.last_name, e.first_name, e.middle_name) ILIKE @search)
-            """, parameters, cancellationToken))[0]["total"]!;
-        parameters["limit"] = pageSize;
-        parameters["offset"] = (page - 1) * pageSize;
-        var rows = await RowsAsync("""
+              AND {DepartmentStaff}
+            """;
+        var pageData = await BatchRowsAsync([
+            $"SELECT count(*)::bigint AS total FROM project.employees e {predicate}",
+            $"""
             SELECT e.id, concat_ws(' ', e.last_name, e.first_name, e.middle_name) AS "fullName",
                 ec.name AS category,
                 (SELECT string_agg(s.name, ', ' ORDER BY s.name) FROM project.doctor_specialties ds
@@ -109,16 +129,13 @@ public sealed partial class MedcoreStore
                     WHERE em.employee_id = e.id AND (@all OR em.organization_id = ANY(@orgs))) AS "organizationName",
                 e.is_active AS "isActive"
             FROM project.employees e JOIN project.employee_categories ec ON ec.id = e.category_id
-            WHERE (@all OR EXISTS (SELECT 1 FROM project.employments em
-                    WHERE em.employee_id = e.id AND em.organization_id = ANY(@orgs)))
-              AND (@organization = 0 OR EXISTS (SELECT 1 FROM project.employments em
-                    WHERE em.employee_id = e.id AND em.organization_id = @organization))
-              AND (@specialty = 0 OR EXISTS (SELECT 1 FROM project.doctor_specialties ds
-                    WHERE ds.doctor_id = e.id AND ds.specialty_id = @specialty))
-              AND (@search IS NULL OR concat_ws(' ', e.last_name, e.first_name, e.middle_name) ILIKE @search)
+            {predicate}
             ORDER BY e.last_name, e.first_name, e.id
             LIMIT @limit OFFSET @offset
-            """, parameters, cancellationToken);
+            """
+        ], parameters, cancellationToken);
+        var total = (long)pageData[0][0]["total"]!;
+        var rows = pageData[1];
         var items = rows.Select(row => new EmployeeRow((long)row["id"]!,
             (string)row["fullName"]!, (string)row["category"]!, (string?)row["specialties"],
             (string?)row["organizationName"], (bool)row["isActive"]!)).ToArray();
@@ -129,69 +146,63 @@ public sealed partial class MedcoreStore
     {
         if (!CanReadEmployeeCard(access))
             throw new ApplicationFault(403, "Карточка сотрудника доступна администратору организации и врачу");
-        var header = await RowsAsync("""
+        var scope = EmployeeListScope(access);
+        var parameters = new Dictionary<string,object?> {
+            ["id"]=id, ["orgs"]=scope ?? [], ["all"]=scope is null,
+            ["hr"]=AccessPolicies.CanManageEmployees(access), ["staff_department"]=StaffDepartment(access)
+        };
+        var details = await BatchRowsAsync([
+            $"""
             SELECT e.id, e.last_name AS "lastName", e.first_name AS "firstName", e.middle_name AS "middleName",
-                e.birth_date AS "birthDate", e.phone, ec.name AS category, e.is_active AS "isActive",
+                CASE WHEN @hr THEN e.birth_date END AS "birthDate", CASE WHEN @hr THEN e.phone END AS phone, ec.name AS category, e.is_active AS "isActive",
                 (SELECT o.name FROM project.employments em
                     JOIN project.medical_organizations o ON o.id = em.organization_id
-                    WHERE em.employee_id = e.id AND daterange(em.started_on, em.ended_on, '[)') @> CURRENT_DATE
+                    WHERE em.employee_id = e.id AND (@all OR em.organization_id=ANY(@orgs)) AND daterange(em.started_on, em.ended_on, '[)') @> CURRENT_DATE
                     ORDER BY em.started_on DESC, em.id DESC LIMIT 1) AS "organizationName"
             FROM project.employees e JOIN project.employee_categories ec ON ec.id = e.category_id
-            WHERE e.id = @id
-            """, new() { ["id"] = id }, cancellationToken);
-        if (header.Count == 0) throw new ApplicationFault(404, "Сотрудник не найден");
-        var scope = access.HasRole("system_admin") ? null
-            : access.HasRole("organization_admin") ? access.OrganizationIdsFor("organization_admin")
-            : AccessPolicies.IsHospitalReader(access) ? AccessPolicies.HospitalReadOrganizationIds(access)
-            : access.OrganizationIdsFor("doctor");
-        if (scope is not null)
-        {
-            var visible = await RowsAsync("""
-                SELECT 1 AS found FROM project.employments
-                WHERE employee_id = @id AND organization_id = ANY(@orgs) LIMIT 1
-                """, new() { ["id"] = id, ["orgs"] = scope }, cancellationToken);
-            if (visible.Count == 0) throw new ApplicationFault(404, "Сотрудник не найден в доступной области");
-        }
-        var row = header[0];
-        var doctorRows = await RowsAsync("""
+            WHERE e.id = @id AND {DepartmentStaff}
+              AND (@all OR EXISTS (SELECT 1 FROM project.employments em WHERE em.employee_id=e.id AND em.organization_id=ANY(@orgs)))
+            """,
+            """
             SELECT d.academic_degree_id AS "degreeId", d.academic_title_id AS "titleId",
                 deg.name AS degree, t.name AS title,
-                (SELECT min(em.started_on) FROM project.employments em WHERE em.employee_id = d.employee_id) AS "hiredAt"
+                (SELECT min(em.started_on) FROM project.employments em WHERE em.employee_id = d.employee_id AND (@all OR em.organization_id=ANY(@orgs))) AS "hiredAt"
             FROM project.doctors d
             JOIN project.academic_degrees deg ON deg.id = d.academic_degree_id
             JOIN project.academic_titles t ON t.id = d.academic_title_id
             WHERE d.employee_id = @id
-            """, new() { ["id"] = id }, cancellationToken);
-        DoctorProfile? doctor = null;
-        if (doctorRows.Count > 0)
-        {
-            var specialtyRows = await RowsAsync("""
-                SELECT s.id, s.name FROM project.doctor_specialties ds
-                JOIN project.specialties s ON s.id = ds.specialty_id
-                WHERE ds.doctor_id = @id ORDER BY s.name
-                """, new() { ["id"] = id }, cancellationToken);
-            var doctorRow = doctorRows[0];
-            doctor = new DoctorProfile(
-                specialtyRows.Select(ToDictionaryItem).ToArray(),
-                (string?)doctorRow["degree"], (string?)doctorRow["title"],
-                doctorRow["hiredAt"] is DateOnly hiredAt ? hiredAt : null);
-        }
-        var employments = await RowsAsync("""
+            """,
+            """
+            SELECT s.id, s.name FROM project.doctor_specialties ds
+            JOIN project.specialties s ON s.id = ds.specialty_id
+            WHERE ds.doctor_id = @id ORDER BY s.name
+            """,
+            """
             SELECT em.id, o.name AS "organizationName", o.organization_type AS "organizationType",
                 em.started_on AS "startedAt", em.ended_on AS "endedAt"
             FROM project.employments em JOIN project.medical_organizations o ON o.id = em.organization_id
-            WHERE em.employee_id = @id ORDER BY em.started_on DESC, em.id DESC
-            """, new() { ["id"] = id }, cancellationToken);
-        var consultations = await RowsAsync("""
+            WHERE em.employee_id = @id AND (@all OR em.organization_id=ANY(@orgs)) ORDER BY em.started_on DESC, em.id DESC
+            """,
+            """
             SELECT ca.id, o.name AS "organizationName", o.organization_type AS "organizationType",
                 ca.started_on AS "startedAt", ca.ended_on AS "endedAt"
             FROM project.consultation_assignments ca
             JOIN project.medical_organizations o ON o.id = ca.organization_id
-            WHERE ca.doctor_id = @id ORDER BY ca.started_on DESC, ca.id DESC
-            """, new() { ["id"] = id }, cancellationToken);
+            WHERE ca.doctor_id = @id AND (@all OR ca.organization_id=ANY(@orgs)) ORDER BY ca.started_on DESC, ca.id DESC
+            """
+        ], parameters, cancellationToken);
+        if (details[0].Count == 0) throw new ApplicationFault(404, "Сотрудник не найден в доступной области");
+        var row = details[0][0];
+        var doctorRow = details[1].FirstOrDefault();
+        DoctorProfile? doctor = doctorRow is null ? null : new DoctorProfile(
+            details[2].Select(ToDictionaryItem).ToArray(),
+            (string?)doctorRow["degree"], (string?)doctorRow["title"],
+            doctorRow["hiredAt"] is DateOnly hiredAt ? hiredAt : null);
+        var employments = details[3];
+        var consultations = details[4];
         return new(
             new EmployeeCardRow((long)row["id"]!, (string)row["lastName"]!, (string)row["firstName"]!,
-                (string?)row["middleName"], (DateOnly)row["birthDate"]!, (string)row["category"]!,
+                (string?)row["middleName"], (DateOnly?)row["birthDate"], (string)row["category"]!,
                 (bool)row["isActive"]!, (string?)row["organizationName"], (string?)row["phone"]),
             doctor, employments.Select(ToEmploymentRow).ToArray(), consultations.Select(ToEmploymentRow).ToArray());
     }

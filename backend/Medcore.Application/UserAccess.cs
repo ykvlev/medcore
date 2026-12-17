@@ -10,7 +10,7 @@ public sealed record UserAccess(long UserId, long? EmployeeId, string Login, str
     public bool HasRole(string role) => Roles.Contains(role, StringComparer.Ordinal);
     public long[] OrganizationIdsFor(string role) => OrganizationsByRole.GetValueOrDefault(role) ?? [];
     public long[] OrganizationIds => OrganizationsByRole.Values.SelectMany(x => x).Distinct().ToArray();
-    public CurrentUser ToCurrentUser() => new(UserId, Login, DisplayName, Roles, Organizations);
+    public CurrentUser ToCurrentUser() => new(UserId, Login, DisplayName, Roles, Organizations, EmployeeId);
 }
 
 public static class AccessPolicies
@@ -70,6 +70,13 @@ public static class AccessPolicies
         ReportManagerRoles.SelectMany(user.OrganizationIdsFor)
             .Concat(HospitalReadOrganizationIds(user)).Distinct().ToArray();
 
+    // Персонифицированная отчётность доступна только руководству своей больницы.
+    // Дополнительная роль с более широкой областью не расширяет доступ к ФИО.
+    public static bool CanReadNamedReports(UserAccess user) =>
+        !CanReadAllOrganizations(user) && !user.HasRole("analyst") && !user.HasRole("organization_admin")
+        && (user.HasRole("chief_physician") || user.HasRole("deputy_chief_physician"))
+        && !user.HasRole("head_of_department");
+
     // Персонал: chief/deputy управляют в своей больнице, head — только чтение.
     public static bool CanReadEmployees(UserAccess user) =>
         user.HasRole("system_admin") || user.HasRole("organization_admin") || user.HasRole("doctor")
@@ -96,17 +103,12 @@ public static class AccessPolicies
         user.HasRole("registrar") || (user.HasRole("doctor") && user.EmployeeId.HasValue)
         || IsHospitalReader(user);
 
-    // Оформляет направление врач по своим случаям, регистратор по своей организации
-    // и больничные роли (главный врач, заместитель, заведующий) по своей больнице.
+    // Выдача направления — врачебное действие. Регистратура ведёт его статус.
     public static bool CanCreateReferral(UserAccess user) =>
-        user.HasRole("registrar") || (user.HasRole("doctor") && user.EmployeeId.HasValue)
-        || IsHospitalReader(user);
+        user.HasRole("doctor") && user.EmployeeId.HasValue;
 
-    // Статус меняет врач случая, регистратор организации и главный врач с заместителем;
-    // заведующий отделением попадает в больничные роли наравне с ними.
     public static bool CanChangeReferralStatus(UserAccess user) =>
-        user.HasRole("registrar") || (user.HasRole("doctor") && user.EmployeeId.HasValue)
-        || IsHospitalReader(user);
+        CanCreateReferral(user) || user.HasRole("registrar");
 
     // Область направлений: организации регистратора и больницы больничных ролей.
     public static long[] ReferralOrganizationIds(UserAccess user) =>
@@ -134,7 +136,7 @@ public static class AccessPolicies
 
     public static bool CanCreateTransport(UserAccess user) =>
         user.HasRole("registrar") || (user.HasRole("doctor") && user.EmployeeId.HasValue)
-        || TransportManagerRoles.Any(user.HasRole);
+        || user.HasRole("chief_physician") || user.HasRole("deputy_chief_physician");
 
     // Ведёт перевозку регистратор и управленческие роли; врач и заведующий отделением
     // оформляют и читают, но статус не меняют.
@@ -158,9 +160,9 @@ public static class AccessPolicies
         "head_of_department"
     ];
 
-    // Запись на талон и смену статуса выполняют регистратор, врач и управленческие роли.
+    // Для записи нужен доступ к пациентам. Администратор учреждения ведёт только расписание.
     private static readonly string[] AppointmentManagerRoles =
-        ["registrar", "doctor", "organization_admin", "chief_physician", "deputy_chief_physician"];
+        ["registrar", "doctor", "chief_physician", "deputy_chief_physician"];
 
     // Расписание создаёт и отменяет администратор организации, главный врач и заместитель.
     private static readonly string[] ScheduleManagerRoles =
@@ -168,7 +170,7 @@ public static class AccessPolicies
 
     public static bool CanReadSlots(UserAccess user) => AppointmentReaderRoles.Any(user.HasRole);
 
-    public static bool CanReadAppointments(UserAccess user) => AppointmentReaderRoles.Any(user.HasRole);
+    public static bool CanReadAppointments(UserAccess user) => CanReadPatients(user);
 
     public static bool CanReadSchedules(UserAccess user) => AppointmentReaderRoles.Any(user.HasRole);
 
@@ -176,6 +178,9 @@ public static class AccessPolicies
 
     public static bool CanChangeAppointmentStatus(UserAccess user) =>
         AppointmentManagerRoles.Any(user.HasRole);
+
+    public static bool CanCompleteAppointment(UserAccess user) =>
+        user.HasRole("doctor") && user.EmployeeId.HasValue;
 
     public static bool CanManageSchedules(UserAccess user) => ScheduleManagerRoles.Any(user.HasRole);
 
@@ -187,8 +192,7 @@ public static class AccessPolicies
 
     // Запись и смена статуса — без заведующего отделением: он только читает.
     public static long[] AppointmentManagerOrganizationIds(UserAccess user) =>
-        user.OrganizationIdsFor("registrar").Concat(user.OrganizationIdsFor("doctor"))
-            .Concat(ScheduleManagerRoles.SelectMany(user.OrganizationIdsFor)).Distinct().ToArray();
+        AppointmentManagerRoles.SelectMany(user.OrganizationIdsFor).Distinct().ToArray();
 
     // Расписанием управляет администратор организации, главный врач и заместитель.
     public static long[] ScheduleManagerOrganizationIds(UserAccess user) =>

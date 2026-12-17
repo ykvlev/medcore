@@ -337,7 +337,7 @@ export function TransportsPage() {
   const toast = useToast();
   const { user } = useAuth();
   // Заведующий отделением видит реестр, но заявки и смену статусов не оформляет.
-  const canEdit = Boolean(user && user.roles.some(role => ['registrar', 'doctor', 'organization_admin', 'chief_physician', 'deputy_chief_physician'].includes(role)));
+  const canCreate = Boolean(user && user.roles.some(role => ['registrar', 'doctor', 'chief_physician', 'deputy_chief_physician'].includes(role)));
   // Маршрут ведут регистратор и управленческие роли учреждения.
   const canEditRoute = Boolean(user && user.roles.some(role => ['registrar', 'organization_admin', 'chief_physician', 'deputy_chief_physician'].includes(role)));
   const [status, setStatus] = useState<'all' | 'requested' | 'in_progress' | 'completed' | 'cancelled'>('all');
@@ -368,7 +368,7 @@ export function TransportsPage() {
     { id: 'fuel', header: 'Топливо, л', cell: ({ row }) => row.original.fuelLiters !== null ? <span className="transport-fuel">{number(row.original.fuelLiters)} л</span> : <span className="muted">—</span> },
     { accessorKey: 'accompanyingName', header: 'Сопровождающий', cell: ({ row }) => row.original.accompanyingName ? <span className="cell-wrap">{row.original.accompanyingName}</span> : <span className="muted">—</span> },
     { id: 'actions', header: '', cell: ({ row }) => {
-      if (!canEdit) return null;
+      if (!canEditRoute) return null;
       const current = row.original.status;
       return <div className="table-actions">
         {canEditRoute && <Button variant="secondary" className="transport-route-button" title="Пробег, топливо и точки маршрута" onClick={() => setRouteFor(row.original)}><Route size={14} /> Маршрут</Button>}
@@ -377,9 +377,9 @@ export function TransportsPage() {
         {(current === 'requested' || current === 'in_progress') && <button type="button" className="icon-button transport-cancel" title="Отменить перевозку" aria-label={`Отменить перевозку: ${row.original.patientName}`} disabled={action.isPending} onClick={() => action.mutate({ id: row.original.id, status: 'cancelled' })}><XCircle size={16} /></button>}
       </div>;
     } },
-  ], [action, canEdit]);
+  ], [action, canEditRoute]);
   return <>
-    <PageHeading eyebrow="Логистика / Перевозки" title="Транспортировка" description="Перемещение пациентов между учреждениями и сопровождение" action={canEdit ? <Button onClick={() => setCreating(true)}><Plus size={17} /> Новая перевозка</Button> : undefined} />
+    <PageHeading eyebrow="Логистика / Перевозки" title="Транспортировка" description="Перемещение пациентов между учреждениями и сопровождение" action={canCreate ? <Button onClick={() => setCreating(true)}><Plus size={17} /> Новая перевозка</Button> : undefined} />
     <Panel className="transports-panel">
       <div className="table-toolbar table-toolbar-wrap">
         <div className="segmented-control" aria-label="Статус перевозки">

@@ -2,6 +2,7 @@ export type Role =
   | 'system_admin' | 'organization_admin' | 'doctor' | 'registrar' | 'lab_staff' | 'analyst'
   | 'chief_physician' | 'deputy_chief_physician' | 'head_of_department' | 'minister_of_health' | 'governor';
 export interface CurrentUser {
+  employeeId?: number | null;
   id: number;
   login: string;
   displayName: string;
@@ -34,7 +35,12 @@ export interface PatientHistory {
   /** Медицинский случай: нужен форме добавления диагноза. */
   caseId?: number | null;
 }
-export interface PatientDetail { patient: Patient; history: PatientHistory[] }
+export interface PatientTreatmentSummary {
+  caseCount: number; hospitalizationCount: number; lastVisitAt: string | null; treatmentStatus: string;
+}
+export interface PatientDetail {
+  patient: Patient; history: PatientHistory[]; treatmentSummary?: PatientTreatmentSummary | null;
+}
 /** Медицинский случай пациента из GET /patients/{id}/cases. */
 export interface PatientCase {
   id: number;
@@ -49,6 +55,7 @@ export interface Paged<T> { items: T[]; total: number; page: number; pageSize: n
 export interface ItemList<T> { items: T[] }
 export interface MonthlyActivity { month: string; visits: number; hospitalizations: number }
 export interface Dashboard {
+  laboratory?: { laboratories: number; pending: number; completed: number } | null;
   organizations: number;
   activeDoctors: number | null;
   patients: number | null;

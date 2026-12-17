@@ -136,6 +136,22 @@ public sealed partial class MedcoreStore
         Add("organizations", access.HasRole("system_admin") || allOrganizations
             ? "SELECT count(*)::bigint AS count FROM project.medical_organizations"
             : "SELECT count(*)::bigint AS count FROM project.medical_organizations o WHERE o.id = ANY(@orgs)");
+        if (access.HasRole("lab_staff"))
+        {
+            Add("laboratory", """
+                SELECT (SELECT count(*) FROM project.laboratories WHERE id = ANY(@labs)) AS laboratories,
+                    count(*) FILTER (WHERE lo.status IN ('ordered','in_progress')) AS pending,
+                    count(*) FILTER (WHERE lo.status = 'completed') AS completed
+                FROM project.lab_orders lo
+                JOIN project.laboratory_contracts contract ON contract.id = lo.contract_id
+                WHERE contract.laboratory_id = ANY(@labs)
+                """);
+            if (!hasMedicalMetrics && !access.HasRole("system_admin"))
+                statements[0] = ("organizations", """
+                    SELECT count(DISTINCT organization_id) AS count FROM project.laboratory_contracts
+                    WHERE laboratory_id = ANY(@labs) AND is_active AND CURRENT_DATE BETWEEN valid_from AND valid_until
+                    """);
+        }
         if (hasMedicalMetrics)
         {
             var patientFilter = broadAggregate ? """
@@ -145,8 +161,8 @@ public sealed partial class MedcoreStore
                 """ : PatientAccessSql;
             Add("patients", $"SELECT count(*)::bigint AS count FROM project.patients p WHERE {patientFilter}");
             Add("activeDoctors", """
-                SELECT count(*)::bigint AS count FROM project.doctors doctor JOIN project.employees employee ON employee.id = doctor.employee_id
-                WHERE employee.is_active AND EXISTS (SELECT 1 FROM project.employments e WHERE e.employee_id = doctor.employee_id
+                SELECT count(*)::bigint AS count FROM project.vw_doctor_statistics doctor
+                WHERE doctor.is_active AND EXISTS (SELECT 1 FROM project.employments e WHERE e.employee_id = doctor.doctor_id
                     AND e.organization_id = ANY(@orgs) AND daterange(e.started_on,e.ended_on,'[)') @> CURRENT_DATE)
                 """);
             Add("activeHospitalizations", $"""
@@ -199,7 +215,8 @@ public sealed partial class MedcoreStore
             departmentOccupancy = results["departments"];
         }
         var recentEvents = results["recentEvents"];
-        return new { organizations, activeDoctors, patients, activeHospitalizations, beds, occupiedBeds,
+        var laboratory = results.TryGetValue("laboratory", out var labRows) ? labRows[0] : null;
+        return new { organizations, laboratory, activeDoctors, patients, activeHospitalizations, beds, occupiedBeds,
             occupancyPercent, monthlyActivity, departmentOccupancy, recentEvents };
     }
 
@@ -231,7 +248,7 @@ public sealed partial class MedcoreStore
         {
             """
             SELECT hospital_name AS "hospitalName",department_name AS "departmentName",total_beds AS "totalBeds",
-                occupied_beds AS "occupiedBeds",free_beds AS "freeBeds",occupancy_percent AS "occupancyPercent"
+                occupied_beds AS "occupiedBeds",free_beds AS "freeBeds",project.fn_department_occupancy(department_id) AS "occupancyPercent"
             FROM project.vw_hospital_capacity
             WHERE hospital_id = ANY(@orgs) AND (@department = 0 OR department_id = @department)
             ORDER BY hospital_name,department_name
@@ -260,6 +277,14 @@ public sealed partial class MedcoreStore
             """,
             MonthlyActivitySql("c.organization_id = ANY(@orgs)")
         };
+        if (!AccessPolicies.CanReadNamedReports(access))
+            statements[1] = """
+                SELECT o.name AS organization, count(DISTINCT d.employee_id) AS doctors
+                FROM project.medical_organizations o JOIN project.employments em ON em.organization_id = o.id
+                JOIN project.doctors d ON d.employee_id = em.employee_id
+                WHERE o.id = ANY(@orgs) AND daterange(em.started_on, em.ended_on, '[)') @> CURRENT_DATE
+                GROUP BY o.id ORDER BY o.name
+                """;
         var batch = await BatchRowsAsync(statements, parameters, cancellationToken);
         return new { capacity = batch[0], monthlyActivity = batch[2], doctors = batch[1] };
     }

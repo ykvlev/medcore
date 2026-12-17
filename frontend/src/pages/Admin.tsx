@@ -1,3 +1,4 @@
+import { SpecialtyConditions } from '../components/SpecialtyConditions';
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -62,7 +63,7 @@ function RoleScopeEditor({ roleOptions, drafts, organizations, laboratories, onT
   organizations: Organization[];
   laboratories: Laboratory[];
   onToggle: (role: Role) => void;
-  onScope: (role: Role, field: 'organizationId' | 'laboratoryId' | 'departmentId', value: string) => void;
+  onScope: (index: number, field: 'organizationId' | 'laboratoryId' | 'departmentId', value: string) => void;
 }) {
   const headDraft = drafts.find(draft => draft.role === 'head_of_department');
   const headOrganizationId = headDraft?.organizationId ?? '';
@@ -77,16 +78,16 @@ function RoleScopeEditor({ roleOptions, drafts, organizations, laboratories, onT
       <input type="checkbox" checked={drafts.some(draft => draft.role === role)} onChange={() => onToggle(role as Role)} />
       <span>{roleLabel(role)}</span>
     </label>)}</div>
-    {drafts.length > 0 && <div className="admin-scopes">{drafts.map(draft => <div className="admin-scope-row" key={draft.role}>
+    {drafts.length > 0 && <div className="admin-scopes">{drafts.map((draft,index) => <div className="admin-scope-row" key={draft.role + index}>
       <span className="admin-scope-name">{roleLabel(draft.role)}</span>
       {organizationRoles.includes(draft.role)
         ? <div className="admin-scope-fields">
-          <select aria-label={`Организация для роли ${roleLabel(draft.role)}`} value={draft.organizationId} onChange={event => onScope(draft.role, 'organizationId', event.target.value)}>
-            <option value="">Вся доступная область</option>
+          <select aria-label={`Организация для роли ${roleLabel(draft.role)}`} value={draft.organizationId} onChange={event => onScope(index, 'organizationId', event.target.value)}>
+            <option value="">Выберите учреждение</option>
             {organizations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
           {draft.role === 'head_of_department' && <>
-            <select aria-label="Отделение для роли заведующий отделением" value={draft.departmentId} onChange={event => onScope(draft.role, 'departmentId', event.target.value)} disabled={!draft.organizationId || headOrganization.isPending}>
+            <select aria-label="Отделение для роли заведующий отделением" value={draft.departmentId} onChange={event => onScope(index, 'departmentId', event.target.value)} disabled={!draft.organizationId || headOrganization.isPending}>
               <option value="">{headOrganization.isPending ? 'Загружаем отделения…' : draft.organizationId ? 'Вся организация' : 'Сначала выберите организацию'}</option>
               {departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
@@ -94,8 +95,8 @@ function RoleScopeEditor({ roleOptions, drafts, organizations, laboratories, onT
           </>}
         </div>
         : draft.role === 'lab_staff'
-          ? <select aria-label="Лаборатория для роли сотрудник лаборатории" value={draft.laboratoryId} onChange={event => onScope(draft.role, 'laboratoryId', event.target.value)}>
-            <option value="">Вся доступная область</option>
+          ? <select aria-label="Лаборатория для роли сотрудник лаборатории" value={draft.laboratoryId} onChange={event => onScope(index, 'laboratoryId', event.target.value)}>
+            <option value="">Выберите лабораторию</option>
             {laboratories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
           : draft.role === 'minister_of_health' || draft.role === 'governor'
@@ -115,7 +116,7 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
   const [validation, setValidation] = useState<string | null>(null);
   const rolesQuery = useQuery({ queryKey: ['admin', 'roles'], queryFn: () => api<unknown>('/admin/roles') });
   const organizations = useQuery({ queryKey: ['organizations'], queryFn: () => api<ItemList<Organization>>('/organizations') });
-  const laboratories = useQuery({ queryKey: ['laboratories'], queryFn: () => api<ItemList<Laboratory>>('/laboratories') });
+  const laboratories = useQuery({ queryKey: ['admin', 'laboratories'], queryFn: () => api<ItemList<Laboratory>>('/admin/laboratories') });
   const roleOptions = useMemo(() => roleOptionsFrom(rolesQuery.data), [rolesQuery.data]);
   const organizationItems = payloadItems(organizations.data);
   const laboratoryItems = payloadItems(laboratories.data);
@@ -138,9 +139,9 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
       ? previous.filter(draft => draft.role !== role)
       : [...previous, { role, organizationId: '', laboratoryId: '', departmentId: '' }]);
   }
-  function setScope(role: Role, field: 'organizationId' | 'laboratoryId' | 'departmentId', value: string) {
-    setDrafts(previous => previous.map(draft => draft.role === role
-      ? { ...draft, [field]: value, ...(field === 'organizationId' && role === 'head_of_department' ? { departmentId: '' } : {}) }
+  function setScope(index: number, field: 'organizationId' | 'laboratoryId' | 'departmentId', value: string) {
+    setDrafts(previous => previous.map((draft, i) => i === index
+      ? { ...draft, [field]: value, ...(field === 'organizationId' && draft.role === 'head_of_department' ? { departmentId: '' } : {}) }
       : draft));
   }
   function submit() {
@@ -150,6 +151,9 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
     if (password.length < 8) return setValidation('Пароль должен содержать не менее 8 символов.');
     if (employeeId && (!Number.isInteger(Number(employeeId)) || Number(employeeId) < 1)) return setValidation('Идентификатор сотрудника должен быть положительным целым числом.');
     if (!drafts.length) return setValidation('Назначьте хотя бы одну роль.');
+    if (drafts.some(d => organizationRoles.includes(d.role) && !d.organizationId)) return setValidation('Выберите учреждение для каждой роли.');
+    if (drafts.some(d => d.role === 'lab_staff' && !d.laboratoryId)) return setValidation('Выберите лабораторию.');
+    if (drafts.some(d => d.role === 'head_of_department' && !d.departmentId)) return setValidation('Выберите отделение.');
     mutation.mutate();
   }
   return <form className="admin-form" onSubmit={event => { event.preventDefault(); submit(); }} noValidate>
@@ -161,7 +165,7 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
       </div>
       <div className="form-section-label form-section-next"><ShieldCheck size={15} /> Роли и область доступа</div>
       <RoleScopeEditor roleOptions={roleOptions} drafts={drafts} organizations={organizationItems} laboratories={laboratoryItems} onToggle={toggleRole} onScope={setScope} />
-      {(organizations.isError || laboratories.isError) && <p className="field-hint">Не удалось загрузить области доступа — роль можно назначить без ограничения области.</p>}
+      {(organizations.isError || laboratories.isError) && <p className="field-hint">Не удалось загрузить области доступа. Обновите страницу.</p>}
     </fieldset>
     {validation && <div className="form-error" role="alert">{validation}</div>}
     {mutation.isError && <div className="form-error" role="alert">Не удалось создать пользователя: {errorMessage(mutation.error)}</div>}
@@ -175,7 +179,7 @@ function EditUserForm({ user, onClose }: { user: AdminUser; onClose: () => void 
   const [validation, setValidation] = useState<string | null>(null);
   const rolesQuery = useQuery({ queryKey: ['admin', 'roles'], queryFn: () => api<unknown>('/admin/roles') });
   const organizations = useQuery({ queryKey: ['organizations'], queryFn: () => api<ItemList<Organization>>('/organizations') });
-  const laboratories = useQuery({ queryKey: ['laboratories'], queryFn: () => api<ItemList<Laboratory>>('/laboratories') });
+  const laboratories = useQuery({ queryKey: ['admin', 'laboratories'], queryFn: () => api<ItemList<Laboratory>>('/admin/laboratories') });
   const organizationItems = payloadItems(organizations.data);
   const laboratoryItems = payloadItems(laboratories.data);
   const roleOptions = useMemo(() => roleOptionsFrom(rolesQuery.data), [rolesQuery.data]);
@@ -201,15 +205,18 @@ function EditUserForm({ user, onClose }: { user: AdminUser; onClose: () => void 
       ? previous.filter(draft => draft.role !== role)
       : [...previous, { role, organizationId: '', laboratoryId: '', departmentId: '' }]);
   }
-  function setScope(role: Role, field: 'organizationId' | 'laboratoryId' | 'departmentId', value: string) {
-    setDrafts(previous => previous.map(draft => draft.role === role
-      ? { ...draft, [field]: value, ...(field === 'organizationId' && role === 'head_of_department' ? { departmentId: '' } : {}) }
+  function setScope(index: number, field: 'organizationId' | 'laboratoryId' | 'departmentId', value: string) {
+    setDrafts(previous => previous.map((draft, i) => i === index
+      ? { ...draft, [field]: value, ...(field === 'organizationId' && draft.role === 'head_of_department' ? { departmentId: '' } : {}) }
       : draft));
   }
   function submit() {
     setValidation(null);
     mutation.reset();
     if (!drafts.length) return setValidation('Назначьте хотя бы одну роль.');
+    if (drafts.some(d => organizationRoles.includes(d.role) && !d.organizationId)) return setValidation('Выберите учреждение для каждой роли.');
+    if (drafts.some(d => d.role === 'lab_staff' && !d.laboratoryId)) return setValidation('Выберите лабораторию.');
+    if (drafts.some(d => d.role === 'head_of_department' && !d.departmentId)) return setValidation('Выберите отделение.');
     mutation.mutate();
   }
   return <form className="admin-form" onSubmit={event => { event.preventDefault(); submit(); }} noValidate>
@@ -217,7 +224,7 @@ function EditUserForm({ user, onClose }: { user: AdminUser; onClose: () => void 
       <div className="edit-person"><span className="patient-avatar">{user.login.slice(0, 2).toUpperCase()}</span><div><strong>{user.displayName || user.login}</strong><span>{user.login}</span></div></div>
       <div className="form-section-label"><ShieldCheck size={15} /> Роли и область доступа</div>
       <RoleScopeEditor roleOptions={roleOptions} drafts={drafts} organizations={organizationItems} laboratories={laboratoryItems} onToggle={toggleRole} onScope={setScope} />
-      {(organizations.isError || laboratories.isError) && <p className="field-hint">Не удалось загрузить области доступа — роли можно сохранить без ограничения области.</p>}
+      {(organizations.isError || laboratories.isError) && <p className="field-hint">Не удалось загрузить области доступа. Обновите страницу.</p>}
     </fieldset>
     {validation && <div className="form-error" role="alert">{validation}</div>}
     {mutation.isError && <div className="form-error" role="alert">Не удалось сохранить роли: {errorMessage(mutation.error)}</div>}
@@ -240,7 +247,7 @@ export function AdminPage() {
   const toast = useToast();
   const usersQuery = useQuery({ queryKey: ['admin', 'users'], queryFn: () => api<ItemList<AdminUser>>('/admin/users'), enabled: tab === 'users' });
   const organizations = useQuery({ queryKey: ['organizations'], queryFn: () => api<ItemList<Organization>>('/organizations') });
-  const laboratories = useQuery({ queryKey: ['laboratories'], queryFn: () => api<ItemList<Laboratory>>('/laboratories') });
+  const laboratories = useQuery({ queryKey: ['admin', 'laboratories'], queryFn: () => api<ItemList<Laboratory>>('/admin/laboratories') });
   const auditParams = new URLSearchParams({ page: String(auditPage), pageSize: String(PAGE_SIZE) });
   if (applied.from) auditParams.set('from', applied.from);
   if (applied.to) auditParams.set('to', applied.to);
@@ -299,6 +306,7 @@ export function AdminPage() {
   }
   return <>
     <PageHeading eyebrow="Администрирование / Доступ" title="Пользователи и аудит" description="Учётные записи, роли, область доступа и журнал действий" action={tab === 'users' && <Button onClick={() => setCreating(true)}><UserPlus size={17} /> Создать пользователя</Button>} />
+    <SpecialtyConditions />
     <div className="segmented-control admin-tabs" role="group" aria-label="Раздел администрирования"><button type="button" aria-pressed={tab === 'users'} className={tab === 'users' ? 'selected' : ''} onClick={() => setTab('users')}><Users size={16} /> Пользователи</button><button type="button" aria-pressed={tab === 'audit'} className={tab === 'audit' ? 'selected' : ''} onClick={() => setTab('audit')}><ScrollText size={16} /> Журнал аудита</button></div>
     {tab === 'users' ? <Panel className="admin-panel">{usersQuery.isPending ? <Loading label="Загружаем пользователей" /> : usersQuery.isError ? <ErrorState error={usersQuery.error} retry={() => void usersQuery.refetch()} /> : <><div className="table-toolbar"><span className="admin-panel-title">Учётные записи: {number(users.length)}</span><span className="table-result-count">Пароли не отображаются</span></div><DataTable data={users} columns={userColumns} emptyTitle="Пользователей нет" emptyDescription="Создайте первую учётную запись." /></>}</Panel> : <Panel className="admin-panel"><form className="audit-filters" onSubmit={event => { event.preventDefault(); applyAuditFilters(); }}><div className="field"><label htmlFor="audit-from">С даты</label><input id="audit-from" type="date" value={from} onChange={event => setFrom(event.target.value)} /></div><div className="field"><label htmlFor="audit-to">По дату</label><input id="audit-to" type="date" value={to} onChange={event => setTo(event.target.value)} /></div><div className="field"><label htmlFor="audit-action">Действие</label><input id="audit-action" value={actionInput} onChange={event => setActionInput(event.target.value)} placeholder="Код действия" autoComplete="off" /></div><div className="audit-filter-actions"><Button type="submit" variant="secondary"><ScrollText size={15} /> Применить</Button><Button type="button" variant="ghost" onClick={resetAuditFilters}>Сбросить</Button></div></form>{filterError && <div className="form-error audit-filter-error" role="alert">{filterError}</div>}{auditQuery.isPending ? <Loading label="Загружаем журнал аудита" /> : auditQuery.isError ? <ErrorState error={auditQuery.error} retry={() => void auditQuery.refetch()} /> : <><div className="table-toolbar"><span className="admin-panel-title">События: {number(auditTotal)}</span><span className="table-result-count">{applied.from || applied.to ? 'Период применён' : 'Весь доступный период'}</span></div><DataTable data={auditItems} columns={auditColumns} emptyTitle="Событий не найдено" emptyDescription="Измените период или код действия." />{auditPages > 1 && <div className="table-pagination"><span>{auditTotal ? `${number((auditPage - 1) * PAGE_SIZE + 1)}–${number(Math.min(auditPage * PAGE_SIZE, auditTotal))} из ${number(auditTotal)}` : 'Нет записей'}</span><div><Button variant="ghost" aria-label="Предыдущая страница" disabled={auditPage <= 1 || auditQuery.isFetching} onClick={() => setAuditPage(previous => previous - 1)}><ChevronLeft size={17} /></Button><span className="page-number">{auditPage} / {auditPages}</span><Button variant="ghost" aria-label="Следующая страница" disabled={auditPage >= auditPages || auditQuery.isFetching} onClick={() => setAuditPage(previous => previous + 1)}><ChevronRight size={17} /></Button></div></div>}</>}</Panel>}
     {creating && <MedcoreDialog open wide onClose={() => setCreating(false)} eyebrow="Администрирование / Учётные записи" title="Новый пользователь" description="Логин, пароль, роли и область доступа"><CreateUserForm onClose={() => setCreating(false)} /></MedcoreDialog>}

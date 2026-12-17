@@ -1,0 +1,11 @@
+.clinical-panel { margin-top: 18px; min-width: 0; }
+.clinical-panel select, .clinical-form select { max-width: 100%; text-overflow: ellipsis; }
+.clinical-actions, .clinical-list article > div, .clinical-member { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.clinical-actions { margin:16px 0; }
+.clinical-list { max-height:420px; overflow:auto; }
+.clinical-list article { padding:14px 0; border-top:1px solid #ffffff20; }
+.clinical-list article > div { font-size:13px; color:#abc3ce; }
+.clinical-list strong { color:#82dfd0; }
+.clinical-list p { white-space:pre-wrap; overflow-wrap:anywhere; margin:6px 0; }
+.clinical-form fieldset { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+.clinical-member { justify-content:space-between; border-bottom:1px solid #ffffff20; }

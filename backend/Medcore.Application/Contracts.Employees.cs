@@ -8,7 +8,7 @@ public sealed record EmployeeRow(long Id, string FullName, string Category, stri
     string? OrganizationName, bool IsActive);
 
 public sealed record EmployeeCardRow(long Id, string LastName, string FirstName, string? MiddleName,
-    DateOnly BirthDate, string Category, bool IsActive, string? OrganizationName, string? Phone);
+    DateOnly? BirthDate, string Category, bool IsActive, string? OrganizationName, string? Phone);
 
 public sealed record DoctorProfile(IReadOnlyList<DictionaryItem> Specialties, string? Degree, string? Title,
     DateOnly? HiredAt);

@@ -327,7 +327,9 @@ export function AppointmentsPage() {
   const toast = useToast();
   const canManageSchedules = !!user && hasRole(user.roles, [...scheduleRoles]);
   // Заведующий отделением видит талоны и записи, но не оформляет приём.
-  const canBook = !!user && hasRole(user.roles, ['registrar', 'doctor', 'organization_admin', 'chief_physician', 'deputy_chief_physician']);
+  const physicianId = user?.roles.includes('doctor') ? user.employeeId : null;
+  const canCancelOthers = !!user && hasRole(user.roles, ['registrar', 'chief_physician', 'deputy_chief_physician']);
+  const canBook = !!user && hasRole(user.roles, ['registrar', 'doctor', 'chief_physician', 'deputy_chief_physician']);
   const [tab, setTab] = useState<Tab>('slots');
   const [organizationId, setOrganizationId] = useState('');
   const [specializationId, setSpecializationId] = useState('');
@@ -440,13 +442,15 @@ export function AppointmentsPage() {
       cell: ({ row }) => {
         // Сервер допускает только booked → completed/cancelled.
         if (!canBook || row.original.status !== 'booked') return null;
+        const ownVisit = physicianId === row.original.doctorId;
+        if (!ownVisit && !canCancelOthers) return null;
         return <div className="table-actions">
-          <Button variant="secondary" className="appointment-complete" disabled={appointmentAction.isPending} onClick={() => appointmentAction.mutate({ id: row.original.id, status: 'completed' })}><CheckCircle2 size={14} /> Завершить</Button>
+          {ownVisit && <Button variant="secondary" className="appointment-complete" disabled={appointmentAction.isPending} onClick={() => appointmentAction.mutate({ id: row.original.id, status: 'completed' })}><CheckCircle2 size={14} /> Завершить</Button>}
           <Button variant="ghost" className="appointment-cancel" disabled={appointmentAction.isPending} onClick={() => appointmentAction.mutate({ id: row.original.id, status: 'cancelled' })}><XCircle size={14} /> Отменить</Button>
         </div>;
       },
     },
-  ], [appointmentAction, canBook]);
+  ], [appointmentAction, canBook, physicianId, canCancelOthers]);
 
   const scheduleColumns = useMemo<ColumnDef<ScheduleRow>[]>(() => [
     {
@@ -475,7 +479,9 @@ export function AppointmentsPage() {
 
   const tabs: { value: Tab; label: string; icon: typeof CalendarClock }[] = [
     { value: 'slots', label: 'Талоны', icon: CalendarClock },
-    { value: 'appointments', label: 'Мои записи', icon: CalendarCheck2 },
+    ...(canBook || user?.roles.includes('head_of_department')
+      ? [{ value: 'appointments' as Tab, label: physicianId && !canCancelOthers ? 'Мои записи' : 'Записи', icon: CalendarCheck2 }]
+      : []),
     ...(canManageSchedules ? [{ value: 'schedule' as Tab, label: 'Расписание', icon: ClipboardList }] : []),
   ];
 

@@ -7,6 +7,7 @@ import type { ReportTable } from '../types';
 import { Button, Empty, ErrorState, Loading, PageHeading, Panel, useToast } from '../components/ui';
 import { firstDayOfYearValue, isValidDateRange, todayValue } from '../components/medcoreUtils';
 import { useAuth } from '../auth';
+import { useSearchParams } from 'react-router-dom';
 import './Reports.css';
 
 type ReportKind = 'occupancy' | 'patients' | 'hospitalizations' | 'doctors' | 'surgeries' | 'laboratory';
@@ -51,7 +52,8 @@ export function ReportsPage() {
   const scopeLabel = user ? workspaceScopeLabel(user.roles) : null;
   const aggregateScope = !!user && (user.roles.includes('minister_of_health') || user.roles.includes('governor'));
   const scopeName = user?.roles.includes('minister_of_health') ? 'города' : 'региона';
-  const [kind, setKind] = useState<ReportKind>('occupancy');
+  const [paramsUrl, setParamsUrl] = useSearchParams();
+  const kind = reportKinds.find(item => item.kind === paramsUrl.get('kind'))?.kind ?? 'occupancy';
   const [period, setPeriod] = useState(() => ({ from: firstDayOfYearValue(), to: todayValue() }));
   const [fromInput, setFromInput] = useState(period.from);
   const [toInput, setToInput] = useState(period.to);
@@ -99,7 +101,7 @@ export function ReportsPage() {
   return <>
     <PageHeading eyebrow={scopeLabel ? `Аналитика / ${scopeLabel}` : 'Аналитика / Отчёты'} title={aggregateScope ? 'Сводные отчёты' : 'Отчёты и экспорт'} description={aggregateScope ? `Агрегированные показатели учреждений ${scopeName} без персональных данных` : scopeLabel === 'Показатели больницы' ? 'Сводные отчёты по больнице и её учреждениям' : scopeLabel === 'Показатели отделения' ? 'Показатели и отчёты вашего отделения' : 'Шесть сводных отчётов по доступной области с выгрузкой в CSV и PDF'} />
     <Panel className="reports-filter-panel"><form className="reports-filter" onSubmit={event => { event.preventDefault(); applyPeriod(); }}><div className="field"><label htmlFor="report-from">С даты</label><input id="report-from" type="date" value={fromInput} onChange={event => setFromInput(event.target.value)} /></div><div className="field"><label htmlFor="report-to">По дату</label><input id="report-to" type="date" value={toInput} onChange={event => setToInput(event.target.value)} /></div><Button type="submit" variant="secondary"><CalendarDays size={15} /> Сформировать</Button><span className="reports-period-hint">Период включительно · Europe/Moscow</span></form>{rangeError && <div className="form-error reports-range-error" role="alert">{rangeError}</div>}</Panel>
-    <div className="reports-tabs" role="group" aria-label="Тип отчёта">{reportKinds.map(item => <button key={item.kind} type="button" aria-pressed={kind === item.kind} className={kind === item.kind ? 'selected' : ''} onClick={() => setKind(item.kind)}><item.icon size={16} /><span>{item.label}</span></button>)}</div>
+    <div className="reports-tabs" role="group" aria-label="Тип отчёта">{reportKinds.map(item => <button key={item.kind} type="button" aria-pressed={kind === item.kind} className={kind === item.kind ? 'selected' : ''} onClick={() => setParamsUrl({ kind: item.kind })}><item.icon size={16} /><span>{item.label}</span></button>)}</div>
     <Panel className="report-table-panel">
       <div className="report-head"><div><span className="eyebrow">Отчёт</span><h2>{report.data?.title || activeKind.label}</h2><p>{report.isFetching ? 'Обновляем данные…' : `Период: ${date(period.from)} — ${date(period.to)}`}</p></div><div className="report-export-actions"><Button variant="secondary" disabled={!!exporting} onClick={() => void exportReport('csv')}>{exporting === 'csv' ? <LoaderCircle size={15} className="spin" /> : <FileSpreadsheet size={15} />} CSV</Button><Button variant="secondary" disabled={!!exporting} onClick={() => void exportReport('pdf')}>{exporting === 'pdf' ? <LoaderCircle size={15} className="spin" /> : <FileText size={15} />} PDF</Button></div></div>
       {report.isPending ? <Loading label="Формируем отчёт" /> : report.isError ? <ErrorState error={report.error} retry={() => void report.refetch()} /> : report.data && <>

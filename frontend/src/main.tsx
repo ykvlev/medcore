@@ -2,8 +2,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MotionConfig } from 'motion/react';
 import { App } from './App';
+import { ApiError } from './api';
 import './styles.css';
 
 const client = new QueryClient({
@@ -11,7 +11,8 @@ const client = new QueryClient({
     queries: {
       staleTime: 60_000,
       gcTime: 10 * 60_000,
-      retry: 1,
+      // Ошибки прав и проверки данных повторным запросом не исправить.
+      retry: (count, error) => count < 1 && (!(error instanceof ApiError) || error.status >= 500),
       refetchOnWindowFocus: false,
     },
   },
@@ -23,9 +24,7 @@ client.setQueryDefaults(['dictionaries'], { staleTime: 10 * 60_000 });
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <QueryClientProvider client={client}>
-      <MotionConfig reducedMotion="user">
         <BrowserRouter><App /></BrowserRouter>
-      </MotionConfig>
     </QueryClientProvider>
   </React.StrictMode>,
 );

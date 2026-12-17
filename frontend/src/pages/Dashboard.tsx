@@ -91,14 +91,15 @@ export function DashboardPage() {
 
   const data = query.data;
   const technicalOnly = user.roles.every(role => role === 'system_admin');
+  const laboratoryOnly = user.roles.every(role => role === 'lab_staff');
   const aggregateScope = hasRole(user.roles, ['minister_of_health', 'governor']);
   const chiefScope = hasRole(user.roles, ['chief_physician', 'deputy_chief_physician']);
   const departmentScope = hasRole(user.roles, ['head_of_department']);
-  const patientAccess = hasRole(user.roles, ['doctor', 'registrar', 'chief_physician', 'deputy_chief_physician']);
+  const patientAccess = hasRole(user.roles, ['doctor', 'registrar', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
   const employeeAccess = hasRole(user.roles, ['organization_admin', 'doctor', 'registrar', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
   const hospitalAccess = hasRole(user.roles, ['organization_admin', 'doctor', 'registrar', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
   const reportsAccess = hasRole(user.roles, ['organization_admin', 'analyst', 'chief_physician', 'deputy_chief_physician', 'head_of_department', 'minister_of_health', 'governor']);
-  const labAccess = hasRole(user.roles, ['lab_staff', 'organization_admin', 'analyst', 'doctor']);
+  const labAccess = hasRole(user.roles, ['lab_staff', 'organization_admin', 'analyst', 'doctor', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
   const scopeLabel = workspaceScopeLabel(user.roles);
   const scopeName = user.roles.includes('minister_of_health') ? 'города' : 'региона';
   const capacity = data && data.beds !== null && data.occupiedBeds !== null && data.occupancyPercent !== null
@@ -113,6 +114,7 @@ export function DashboardPage() {
   const isoDay = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   const dockActions: DashboardDockAction[] = [];
+  if (hospitalAccess) dockActions.push({ to: '/appointments', label: user.roles.includes('registrar') ? 'Запись на приём' : 'Расписание', icon: Clock3 });
   if (patientAccess) dockActions.push({ to: '/patients', label: 'Пациенты', icon: Users });
   if (employeeAccess && (chiefScope || departmentScope)) dockActions.push({ to: '/employees', label: 'Персонал', icon: Stethoscope });
   if (hospitalAccess) dockActions.push({ to: '/hospitalizations', label: 'Стационар', icon: BedDouble });
@@ -121,7 +123,13 @@ export function DashboardPage() {
   dockActions.push({ to: '/organizations', label: 'Организации', icon: Building2 });
   if (technicalOnly) dockActions.push({ to: '/admin', label: 'Администрирование', icon: ShieldCheck });
 
-  const description = technicalOnly
+  const description = laboratoryOnly
+    ? 'Откройте очередь исследований, чтобы внести результаты или проверить выполненные заказы.'
+    : user.roles.includes('doctor')
+    ? 'Ведите приём, открывайте историю лечения своих пациентов и назначайте исследования.'
+    : user.roles.includes('registrar')
+    ? 'Регистрируйте пациентов, уточняйте контакты и оформляйте запись на свободные талоны.'
+    : technicalOnly
     ? 'Организации и события вашей рабочей области. Медицинские сведения доступны только сотрудникам с соответствующими полномочиями.'
     : aggregateScope
       ? `Сводные показатели ${scopeName} по всем учреждениям. Персональные данные пациентов в сводку не входят.`
@@ -150,7 +158,7 @@ export function DashboardPage() {
         <Panel className="dash-card dash-greeting" delay={0}>
           <div className="dash-greeting-top">
             <span className="dash-eyebrow">{scopeLabel ?? 'Рабочее пространство'}</span>
-            <span className="dash-live"><span aria-hidden="true" />Актуальные данные</span>
+            <span className="dash-live"><span aria-hidden="true" />{query.isError ? 'Ошибка загрузки' : query.isFetching ? 'Обновление' : 'Данные загружены'}</span>
           </div>
           <h1 className="dash-greeting-title">{dayPart(now.getHours())}, <span>{givenName(user.displayName || user.login)}</span></h1>
           <p className="dash-greeting-text">{description}</p>
@@ -176,10 +184,15 @@ export function DashboardPage() {
       {query.isPending ? <SkeletonCards /> : query.isError ? <Panel className="dash-card dash-panel"><ErrorState error={query.error} retry={() => void query.refetch()} /></Panel> : data && <>
         <div className={`dash-kpis ${technicalOnly ? 'dash-kpis-technical' : ''}`}>
           <StatCard index={0} label={aggregateScope ? 'Медорганизации' : chiefScope ? 'Организации больницы' : 'Медорганизации'} value={data.organizations} subtitle={aggregateScope ? `Учреждения ${scopeName}` : chiefScope ? 'Больница и её поликлиники' : 'В вашей области доступа'} icon={Building2} color="mint" to="/organizations" />
-          {!technicalOnly && <>
-            <StatCard index={1} label={aggregateScope ? 'Активные врачи' : chiefScope ? 'Врачи больницы' : departmentScope ? 'Врачи отделения' : 'Активные врачи'} value={data.activeDoctors} subtitle={aggregateScope ? `Медицинский персонал ${scopeName}` : chiefScope ? 'Медицинский персонал больницы' : 'Медицинский персонал'} icon={Stethoscope} color="blue" to={employeeAccess ? '/employees' : undefined} />
-            <StatCard index={2} label={aggregateScope ? 'Пациенты' : chiefScope ? 'Пациенты больницы' : 'Пациенты'} value={data.patients} subtitle={aggregateScope ? `Наблюдаются в учреждениях ${scopeName}` : 'Зарегистрировано в системе'} icon={Users} color="purple" to={patientAccess ? '/patients' : undefined} />
-            <StatCard index={3} label="В стационаре" value={data.activeHospitalizations} subtitle={aggregateScope ? `Текущие госпитализации ${scopeName}` : 'Текущие госпитализации'} icon={BedDouble} color="amber" to={hospitalAccess ? '/hospitalizations' : undefined} />
+          {laboratoryOnly && data.laboratory && <>
+            <StatCard index={1} label="Лаборатории" value={data.laboratory.laboratories} subtitle="В вашей области доступа" icon={Microscope} color="blue" to="/laboratories" />
+            <StatCard index={2} label="В работе" value={data.laboratory.pending} subtitle="Ожидают результата" icon={Clock3} color="amber" to="/laboratories?status=pending" />
+            <StatCard index={3} label="Завершено" value={data.laboratory.completed} subtitle="Исследования за всё время" icon={ShieldCheck} color="purple" to="/laboratories?status=completed" />
+          </>}
+          {!technicalOnly && !laboratoryOnly && <>
+            <StatCard index={1} label={aggregateScope ? 'Активные врачи' : chiefScope ? 'Врачи больницы' : departmentScope ? 'Врачи больницы' : 'Активные врачи'} value={data.activeDoctors} subtitle={aggregateScope ? `Медицинский персонал ${scopeName}` : chiefScope ? 'Медицинский персонал больницы' : 'Медицинский персонал'} icon={Stethoscope} color="blue" to={employeeAccess ? '/employees' : reportsAccess ? '/reports?kind=doctors' : undefined} />
+            <StatCard index={2} label={aggregateScope ? 'Пациенты' : chiefScope ? 'Пациенты больницы' : 'Пациенты'} value={data.patients} subtitle={aggregateScope ? `Наблюдаются в учреждениях ${scopeName}` : 'Зарегистрировано в системе'} icon={Users} color="purple" to={patientAccess ? '/patients' : reportsAccess ? '/reports?kind=patients' : undefined} />
+            <StatCard index={3} label="В стационаре" value={data.activeHospitalizations} subtitle={aggregateScope ? `Текущие госпитализации ${scopeName}` : 'Текущие госпитализации'} icon={BedDouble} color="amber" to={hospitalAccess ? '/hospitalizations' : reportsAccess ? '/reports?kind=hospitalizations' : undefined} />
           </>}
           {technicalOnly && (
             <Panel className="dash-card dash-access" delay={0.04}>
@@ -191,7 +204,7 @@ export function DashboardPage() {
           )}
         </div>
 
-        {!technicalOnly && <div className="dash-split">
+        {!technicalOnly && !laboratoryOnly && <div className="dash-split">
           <Panel className="dash-card dash-panel dash-chart-panel" delay={0.12}>
             <PanelHeading title="Динамика обращений" subtitle={aggregateScope ? `Обращения и госпитализации ${scopeName}` : 'Обращения и госпитализации по месяцам'} trailing={<span className="dash-period">{data.monthlyActivity.length ? `${data.monthlyActivity.length} мес.` : 'За период'}</span>} />
             <MonthlyChart data={data.monthlyActivity} />

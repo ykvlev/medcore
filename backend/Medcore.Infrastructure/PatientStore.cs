@@ -19,7 +19,9 @@ public sealed partial class MedcoreStore
                  THEN opened.last_case ELSE appt.last_appointment END AS "lastVisitAt",
             CASE WHEN p.is_active THEN 'active' ELSE 'archived' END AS status,
             p.version
-        FROM project.patients p
+        FROM (
+            SELECT p.* FROM project.patients p WHERE ({PatientAccessSql}){extraWhere}
+        ) p
         LEFT JOIN LATERAL (
             SELECT o.name FROM project.patient_attachments pa
             JOIN project.medical_organizations o ON o.id = pa.polyclinic_id
@@ -33,7 +35,6 @@ public sealed partial class MedcoreStore
             SELECT max(a.completed_at) AS last_appointment
             FROM project.medical_cases c JOIN project.appointments a ON a.case_id = c.id
             WHERE c.patient_id = p.id AND a.status = 'completed' AND ({AllowedCaseSql})) appt ON true
-        WHERE ({PatientAccessSql}){extraWhere}
         """;
 
     private static PatientRow ToPatientRow(Dictionary<string, object?> row) => new(
@@ -60,10 +61,10 @@ public sealed partial class MedcoreStore
         // COUNT и страница — два SELECT, но один round-trip через NpgsqlBatch.
         var batch = await BatchRowsAsync([
             $"SELECT count(*)::bigint AS total FROM project.patients p WHERE ({PatientAccessSql}){searchFilter}",
-            PatientRowSql(searchFilter) + """
+            PatientRowSql(searchFilter + """
                  ORDER BY p.last_name, p.first_name, p.id
                  LIMIT @limit OFFSET @offset
-                """
+                """) + " ORDER BY p.last_name, p.first_name, p.id"
         ], parameters, cancellationToken);
         var total = (int)(long)batch[0][0]["total"]!;
         return new(batch[1].Select(ToPatientRow).ToArray(), total, page, pageSize);
@@ -168,7 +169,54 @@ public sealed partial class MedcoreStore
         var history = batch[1].Select(r => new HistoryItem((long)r["id"]!, (string)r["type"]!,
             (string)r["title"]!, new DateTimeOffset((DateTime)r["occurredAt"]!), (string?)r["description"],
             r["caseId"] as long?)).ToArray();
-        return new(patient, history);
+        var summary = await PatientTreatmentSummaryAsync(access, id, parameters, cancellationToken);
+        return new(patient, history, summary);
+    }
+
+    private async Task<PatientTreatmentSummary?> PatientTreatmentSummaryAsync(UserAccess access, long id,
+        Dictionary<string, object?> parameters, CancellationToken cancellationToken)
+    {
+        // Сводка в БД охватывает всю историю пациента. Возвращаем её только
+        // больничной роли, которая имеет доступ ко всем случаям и госпитализациям.
+        if (!AccessPolicies.IsHospitalReader(access)) return null;
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+        await using (var check = new NpgsqlCommand($"""
+            SELECT p.id FROM project.patients p
+            WHERE p.id = @id AND ({HospitalPatientSql})
+              AND NOT EXISTS (
+                  SELECT 1 FROM project.medical_cases c
+                  WHERE c.patient_id = p.id AND NOT (c.organization_id = ANY(@hospital_orgs)))
+              AND NOT EXISTS (
+                  SELECT 1 FROM project.hospitalizations h
+                  JOIN project.departments d ON d.id = h.department_id
+                  JOIN project.buildings b ON b.id = d.building_id
+                  WHERE h.patient_id = p.id AND NOT (b.hospital_id = ANY(@hospital_orgs)))
+            """, connection, transaction))
+        {
+            AddParameters(check, parameters);
+            if (await check.ExecuteScalarAsync(cancellationToken) is null) return null;
+        }
+        await using (var call = new NpgsqlCommand("""
+            CALL project.sp_get_patient_summary(@id, 'medcore_patient_summary'::refcursor)
+            """, connection, transaction))
+        {
+            call.Parameters.AddWithValue("id", id);
+            await call.ExecuteNonQueryAsync(cancellationToken);
+        }
+        PatientTreatmentSummary? summary;
+        await using (var fetch = new NpgsqlCommand("FETCH ALL FROM medcore_patient_summary", connection, transaction))
+        await using (var reader = await fetch.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken)) return null;
+            var row = ReadRow(reader);
+            summary = new((long)row["case_count"]!, (long)row["hospitalization_count"]!,
+                row["last_visit_at"] is null ? null : AsDateTimeOffset(row["last_visit_at"]),
+                (string)row["treatment_status"]!);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return summary;
     }
 
     // Случаи пациента для формы диагноза: только доступная область, открытые сверху,
@@ -223,8 +271,74 @@ public sealed partial class MedcoreStore
         await context.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    // An inactive row alone is never a draft. The explicit creator marker and
+    // absence of any attachment or case distinguish drafts from archived cards.
+    private const string OwnDraft = """
+        NOT p.is_active
+        AND EXISTS (SELECT FROM project.audit_logs a WHERE a.entity_type='patient' AND a.entity_id=p.id
+            AND a.action='save_draft' AND a.actor_user_id=@owner AND a.outcome='success')
+        AND NOT EXISTS (SELECT FROM project.patient_attachments a WHERE a.patient_id=p.id)
+        AND NOT EXISTS (SELECT FROM project.medical_cases c WHERE c.patient_id=p.id)
+        """;
+
+    public async Task<object> OwnDraftsAsync(UserAccess access, CancellationToken ct)
+    {
+        if (!access.HasRole("registrar")) throw new ApplicationFault(403, "Черновики доступны регистратору");
+        var items = await RowsAsync($"""
+            SELECT p.id,p.version,concat_ws(' ',p.last_name,p.first_name,p.middle_name) AS name,
+                p.birth_date::text AS "birthDate"
+            FROM project.patients p WHERE {OwnDraft} ORDER BY p.id DESC
+            """, new() { ["owner"] = access.UserId }, ct);
+        return new { items };
+    }
+
+    public async Task ChangePatientStateAsync(UserAccess access, long id, int version, bool archive,
+        long? clinic, string requestId, CancellationToken ct)
+    {
+        if (!access.HasRole("registrar") || (clinic is long org && !AccessPolicies.CanRegisterPatient(access, org)))
+            throw new ApplicationFault(403, "Нет прав на изменение статуса");
+        if (clinic.HasValue && !await db.Organizations.AnyAsync(o => o.Id == clinic.Value && o.OrganizationType == "polyclinic" && o.IsActive, ct))
+            throw new ApplicationFault(400, "Поликлиника недоступна");
+        await using var cn = await dataSource.OpenConnectionAsync(ct);
+        await using var tx = await cn.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await SetAuditContext(cn, tx, access, requestId, ct);
+        var args = AccessParameters(access);
+        args["id"] = id;
+        args["owner"] = access.UserId;
+        args["version"] = version;
+        if (clinic.HasValue) args["clinic"] = clinic.Value;
+        async Task<object?> Run(string sql)
+        {
+            await using var cmd = new NpgsqlCommand(sql, cn, tx);
+            AddParameters(cmd, args);
+            return await cmd.ExecuteScalarAsync(ct);
+        }
+        await Run("SELECT pg_advisory_xact_lock(1296389187, 1)");
+        var scope = archive ? $"p.is_active AND ({RegistrarPatientSql})" : OwnDraft;
+        var current = await Run($"SELECT p.version FROM project.patients p WHERE p.id=@id AND ({scope}) FOR UPDATE");
+        if (current is null) throw new ApplicationFault(404, "Карточка недоступна");
+        if ((int)current != version) throw new ApplicationFault(409, "Карточка уже изменена");
+        if (archive)
+        {
+            if (await Run("""
+                SELECT EXISTS (SELECT FROM project.medical_cases WHERE patient_id=@id AND status='open')
+                    OR EXISTS (SELECT FROM project.hospitalizations WHERE patient_id=@id AND status='active')
+                    OR EXISTS (SELECT FROM project.appointment_slots WHERE patient_id=@id AND status='booked')
+                    OR EXISTS (SELECT FROM project.patient_transports WHERE patient_id=@id AND status IN ('requested','in_progress'))
+                """) is true) throw new ApplicationFault(409, "Сначала завершите лечение, запись на приём или перевозку");
+            await Run("UPDATE project.patients SET is_active=false WHERE id=@id");
+        }
+        else if (clinic.HasValue)
+        {
+            await Run("UPDATE project.patients SET is_active=true WHERE id=@id");
+            await Run("INSERT INTO project.patient_attachments(patient_id,polyclinic_id,started_at) VALUES (@id,@clinic,CURRENT_TIMESTAMP)");
+        }
+        else await Run("CALL project.sp_delete_patient_draft(@id,@version)");
+        await tx.CommitAsync(ct);
+    }
+
     public async Task<long> RegisterPatientAsync(UserAccess access, RegisterPatientRequest request,
-        string requestId, CancellationToken cancellationToken)
+        string requestId, CancellationToken cancellationToken, bool draft = false)
     {
         if (!AccessPolicies.CanRegisterPatient(access, request.PolyclinicId))
             throw new ApplicationFault(403, "Регистрация разрешена только в поликлинике вашей области доступа");
@@ -246,6 +360,18 @@ public sealed partial class MedcoreStore
         });
         command.Parameters.AddWithValue("patient", NpgsqlDbType.Bigint, DBNull.Value);
         var id = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken));
+        if (draft)
+        {
+            await using var mark = new NpgsqlCommand("""
+                UPDATE project.patients SET is_active=false WHERE id=@id;
+                INSERT INTO project.audit_logs(actor_user_id,action,entity_type,entity_id,request_id,outcome)
+                VALUES (@actor,'save_draft','patient',@id,@request,'success')
+                """, connection, transaction);
+            AddParameters(mark, new() { ["id"] = id, ["actor"] = access.UserId, ["request"] = requestId });
+            await mark.ExecuteNonQueryAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return id;
+        }
         await using var attachment = new NpgsqlCommand("""
             INSERT INTO project.patient_attachments(patient_id, polyclinic_id, started_at)
             VALUES (@patient, @polyclinic, CURRENT_TIMESTAMP)
@@ -266,7 +392,7 @@ public sealed partial class MedcoreStore
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         await SetAuditContext(connection, transaction, access, requestId, cancellationToken);
         // The lock keeps the patient/version stable until the stored procedure updates it.
-        await using (var allowed = new NpgsqlCommand($"SELECT p.id FROM project.patients p WHERE p.id = @id AND ({RegistrarPatientSql}) FOR UPDATE", connection, transaction))
+        await using (var allowed = new NpgsqlCommand($"SELECT p.id FROM project.patients p WHERE p.id = @id AND p.is_active AND ({RegistrarPatientSql}) FOR UPDATE", connection, transaction))
         {
             AddParameters(allowed, parameters);
             if (await allowed.ExecuteScalarAsync(cancellationToken) is null)
@@ -283,28 +409,32 @@ public sealed partial class MedcoreStore
         string requestId, CancellationToken cancellationToken)
     {
         if (!AccessPolicies.CanEditDiagnosis(access, true)) throw new ApplicationFault(403, "Медицинские диагнозы изменяет только врач");
-        var parameters = AccessParameters(access);
-        parameters["case"] = request.CaseId;
-        parameters["patient"] = patientId;
-        var relationship = await RowsAsync($"SELECT c.id FROM project.medical_cases c WHERE c.id = @case AND c.patient_id = @patient AND ({CareCaseSql})", parameters, cancellationToken);
-        if (!AccessPolicies.CanEditDiagnosis(access, relationship.Count == 1))
-            throw new ApplicationFault(404, "Медицинский случай не найден в доступной области");
-        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-        await using var command = new NpgsqlCommand("""
-            INSERT INTO project.case_diagnoses(case_id, diagnosis_id, doctor_id, note, is_primary)
-            VALUES (@case, @diagnosis, @doctor, @note, @primary) RETURNING id
-            """, connection, transaction);
-        AddParameters(command, new() { ["case"] = request.CaseId, ["diagnosis"] = request.DiagnosisId,
-            ["doctor"] = access.EmployeeId!.Value, ["note"] = request.Note, ["primary"] = request.IsPrimary });
-        var id = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken));
-        await using var audit = new NpgsqlCommand("""
-            INSERT INTO project.audit_logs(actor_user_id, action, entity_type, entity_id, request_id, outcome)
-            VALUES (@actor, 'insert', 'case_diagnosis', @id, @request, 'success')
-            """, connection, transaction);
-        AddParameters(audit, new() { ["actor"] = access.UserId, ["id"] = id, ["request"] = requestId });
-        await audit.ExecuteNonQueryAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        var args = ClinicalParameters(access, patientId, request.CaseId);
+        args["diagnosis"] = request.DiagnosisId;
+        args["note"] = request.Note;
+        args["primary"] = request.IsPrimary;
+        args["actor"] = access.UserId;
+        args["request"] = requestId;
+        // Допуск, добавление и аудит выполняются одним атомарным запросом.
+        var rows = await RowsAsync($"""
+            WITH scope AS ({ClinicalScope} FOR UPDATE OF c,p),
+            saved AS (
+                INSERT INTO project.case_diagnoses(case_id, diagnosis_id, doctor_id, note, is_primary)
+                SELECT scope.id,d.id,@employee,@note,@primary FROM scope
+                JOIN project.diagnoses d ON d.id=@diagnosis AND d.is_active
+                WHERE scope.writable
+                RETURNING id
+            ), logged AS (
+                INSERT INTO project.audit_logs(actor_user_id, action, entity_type, entity_id, request_id, outcome)
+                SELECT @actor,'insert','case_diagnosis',id,@request,'success' FROM saved
+            )
+            SELECT scope.writable, saved.id FROM scope LEFT JOIN saved ON true
+            """, args, cancellationToken);
+        if (rows.Count == 0) throw new ApplicationFault(404, "Случай лечения недоступен");
+        if (rows[0]["writable"] is not true)
+            throw new ApplicationFault(409, "Для диагноза нужен открытый случай активного пациента");
+        if (rows[0]["id"] is not long id)
+            throw new ApplicationFault(422, "Выберите действующий код МКБ-10");
         return id;
     }
 }

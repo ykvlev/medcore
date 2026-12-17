@@ -31,7 +31,7 @@ public sealed record AddDiagnosisRequest(
 
 public sealed record OrganizationReference(long Id, string Name);
 public sealed record CurrentUser(long Id, string Login, string DisplayName, string[] Roles,
-    OrganizationReference[] Organizations);
+    OrganizationReference[] Organizations, long? EmployeeId = null);
 
 public sealed record PatientRow(long Id, string LastName, string FirstName, string? MiddleName,
     DateOnly BirthDate, string Sex, string? Phone, string? Email, string? Address,
@@ -43,7 +43,10 @@ public sealed record HistoryItem(long Id, string Type, string Title, DateTimeOff
 public sealed record PatientCaseRow(long Id, long OrganizationId, string OrganizationName, string Status,
     DateTimeOffset OpenedAt, DateTimeOffset? ClosedAt, string? PrimaryDiagnosis);
 public sealed record PatientCaseList(IReadOnlyList<PatientCaseRow> Items);
-public sealed record PatientCard(PatientRow Patient, IReadOnlyList<HistoryItem> History);
+public sealed record PatientTreatmentSummary(long CaseCount, long HospitalizationCount,
+    DateTimeOffset? LastVisitAt, string TreatmentStatus);
+public sealed record PatientCard(PatientRow Patient, IReadOnlyList<HistoryItem> History,
+    PatientTreatmentSummary? TreatmentSummary = null);
 public sealed record LoginResult(CurrentUser User, string Token);
 
 public sealed class ApplicationFault(int statusCode, string title) : Exception(title)
