@@ -44,7 +44,7 @@ export function SpecialtyConditions() {
   return <div style={{ marginBottom: 16 }}>
     <Button variant="secondary" onClick={() => setOpen(true)}>Оплата и отпуск по специальностям</Button>
     <Dialog open={open} onClose={() => { setOpen(false); setEditing(null); }} title="Условия работы"
-      description="Учебные параметры для всей сети. Коэффициент применяется к базовой ставке, дни отпуска указаны сверх основного.">
+      description="Коэффициент применяется к базовой ставке, дни отпуска указаны сверх основного.">
       {editing ? <EditCondition row={editing} close={() => setEditing(null)} /> :
         isPending ? <Loading /> : isError ? <ErrorState error={error} retry={() => void refetch()} /> :
         <div className="table-scroll"><table className="data-table"><thead><tr>

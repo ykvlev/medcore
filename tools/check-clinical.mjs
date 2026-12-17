@@ -66,7 +66,7 @@ try {
   assert.ok(authors.includes(surgeon.name) && authors.includes(colleague.name));
   console.log('PASS clinical chart, access denials, correction chain, prescription, team visit and surgery');
   const {organizations, profiles} = await call('manager','/laboratory-setup');
-  const lab = {name:marker,address:'Учебная, 1',organizationId:organizations[0].id,profileId:profiles[0].id,
+  const lab = {name:marker,address:'Лесная, 1',organizationId:organizations[0].id,profileId:profiles[0].id,
     contractNumber:randomUUID(),validFrom:'2024-01-01',validUntil:'2099-01-01'};
   await call('doctor','/laboratory-setup',undefined,403);
   await call('doctor','/laboratories',lab,403);

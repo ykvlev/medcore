@@ -105,3 +105,17 @@
   .table-pagination,.heading-action,.table-toolbar {flex-wrap:wrap;gap:8px;max-width:100%}
   .heading-action .button {white-space:normal}
 }
+.app-shell{background:#15181b;--surface:#1b1f23;--border:#34393f;--mint:#98cfc2}
+.app-shell .ambient-scene{display:none}
+.app-shell .topbar,.app-shell .sidebar{background:#191c20;border-color:#303439}
+.app-shell .nav-item{border-radius:5px;color:#b6bdc5}
+.app-shell .nav-item-active,.app-shell .nav-item-active:hover{background:#2b3236;color:#fff;box-shadow:none}
+.nav-item-active svg{color:#9ed5c9}
+.app-shell :is(.button,.search-field,.field input,.field select,.field textarea,.segmented-control){border-radius:6px}
+.app-shell .button-primary{background:#a1dbcc;color:#101816}
+.app-shell .glass-panel:not(.dash-card){border-radius:8px}
+.app-shell .page-heading .eyebrow{display:none}
+.app-shell .page-heading h1{font-size:26px;font-weight:580;letter-spacing:-.65px}
+.app-shell .data-table th{background:#20252a;color:#b4bdc4}
+.app-shell .data-table td{border-color:#30363c}
+.app-shell .user-avatar{background:#313a3e;border:0;color:#e0eeec}

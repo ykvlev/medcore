@@ -3,14 +3,14 @@ import type { CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
-  ArrowUpRight, BedDouble, Building2, ChartNoAxesCombined, CircleDot, Clock3, Eye, HeartPulse,
+  ArrowUpRight, BedDouble, Building2, ChartNoAxesCombined, CircleDot, Clock3, Eye, Search, HeartPulse,
   Layers3, LogIn, LogOut, Microscope, Pencil, Plus, ShieldCheck, Stethoscope, Trash2, Users,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { date, hasRole, number, percent, roleNames, workspaceScopeLabel } from '../format';
-import type { Dashboard } from '../types';
+import { date, hasRole, number, percent, roleNames } from '../format';
+import type { Dashboard, Paged, Patient } from '../types';
 import { Empty, ErrorState, Panel, PanelHeading, SkeletonCards } from '../components/ui';
 import { MonthlyChart } from '../components/MonthlyChart';
 import type { DashboardDockAction } from '../components/DashboardDock';
@@ -39,22 +39,30 @@ const entityLabels: Record<string, string> = {
   wards: 'Палаты', ward: 'Палаты', beds: 'Койки', bed: 'Койки', referral: 'Направления',
 };
 
-function plural(count: number, forms: [string, string, string]) {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return forms[0];
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
-  return forms[2];
-}
-function dayPart(hour: number) {
-  if (hour < 5) return 'Доброй ночи';
-  if (hour < 12) return 'Доброе утро';
-  if (hour < 18) return 'Добрый день';
-  return 'Добрый вечер';
-}
-function givenName(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  return parts.length > 1 ? parts[1] : parts[0] || '';
+function PatientDesk({ department }: { department: boolean }) {
+  const [input, setInput] = useState('');
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const id = window.setTimeout(() => setSearch(input.trim()), 250);
+    return () => window.clearTimeout(id);
+  }, [input]);
+  const result = useQuery({
+    queryKey: ['patients','desk',department,search],
+    queryFn: ({signal}) => api<Paged<Patient>>('/patients?' + new URLSearchParams({
+      search, page:'1', pageSize:'6', departmentOnly:String(department),
+    }), {signal}),
+  });
+  return <section className="desk-list">
+    <div className="desk-section"><h2>{department ? 'В отделении' : 'Пациенты'}</h2><Link to="/patients">Весь список</Link></div>
+    <label className="desk-search"><Search size={16}/><input type="search" maxLength={100} placeholder="Фамилия, имя или отчество" aria-label="Поиск пациента" value={input} onChange={e=>setInput(e.target.value)}/></label>
+    {result.isError ? <ErrorState error={result.error} retry={()=>void result.refetch()}/> :
+     result.isPending ? <p role="status">Загрузка списка…</p> : result.data.items.length === 0 ?
+     <p>{search ? 'По этому запросу пациентов нет' : 'Список пациентов пуст'}</p> :
+     <table><thead><tr><th>Карта</th><th>Пациент</th><th>Дата рождения</th></tr></thead>
+      <tbody>{result.data.items.map(row=><tr key={row.id}><td>{row.id}</td>
+        <td><Link to={'/patients/'+row.id}>{[row.lastName,row.firstName,row.middleName].filter(Boolean).join(' ')}</Link></td>
+        <td>{date(row.birthDate)}</td></tr>)}</tbody></table>}
+  </section>;
 }
 
 function StatCard({ label, value, subtitle, icon: Icon, color, to, index }: { label: string; value: number | null; subtitle: string; icon: LucideIcon; color: StatTone; to?: string; index: number }) {
@@ -81,11 +89,6 @@ function StatCard({ label, value, subtitle, icon: Icon, color, to, index }: { la
 export function DashboardPage() {
   const { user } = useAuth();
   const query = useQuery({ queryKey: ['dashboard'], queryFn: () => api<Dashboard>('/dashboard/summary') });
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
   if (!user) return null;
 
   const data = query.data;
@@ -98,18 +101,11 @@ export function DashboardPage() {
   const employeeAccess = hasRole(user.roles, ['organization_admin', 'doctor', 'registrar', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
   const hospitalAccess = hasRole(user.roles, ['organization_admin', 'doctor', 'registrar', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
   const reportsAccess = hasRole(user.roles, ['organization_admin', 'analyst', 'chief_physician', 'deputy_chief_physician', 'head_of_department', 'minister_of_health', 'governor']);
-  const scopeLabel = workspaceScopeLabel(user.roles);
+
   const scopeName = user.roles.includes('minister_of_health') ? 'города' : 'региона';
   const capacity = data && data.beds !== null && data.occupiedBeds !== null && data.occupancyPercent !== null
     ? { beds: data.beds, occupiedBeds: data.occupiedBeds, occupancyPercent: data.occupancyPercent }
     : null;
-
-  const timeLabel = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' }).format(now);
-  const weekdayLabel = new Intl.DateTimeFormat('ru-RU', { weekday: 'long' }).format(now);
-  const monthLabel = new Intl.DateTimeFormat('ru-RU', { month: 'short' }).format(now).replace('.', '').toUpperCase();
-  const yearLabel = new Intl.DateTimeFormat('ru-RU', { year: 'numeric' }).format(now);
-  const fullDateLabel = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'full' }).format(now);
-  const isoDay = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   const dockActions: DashboardDockAction[] = [];
   const add = (to: string, label: string, icon: LucideIcon) => {
@@ -154,69 +150,20 @@ export function DashboardPage() {
     }
   }
 
-  const description = laboratoryOnly
-    ? 'Откройте очередь исследований, чтобы внести результаты или проверить выполненные заказы.'
-    : user.roles.includes('doctor')
-    ? 'Ведите приём, открывайте историю лечения своих пациентов и назначайте исследования.'
-    : user.roles.includes('registrar')
-    ? 'Регистрируйте пациентов, уточняйте контакты и оформляйте запись на свободные талоны.'
-    : technicalOnly
-    ? 'Организации и события вашей рабочей области. Медицинские сведения доступны только сотрудникам с соответствующими полномочиями.'
-    : aggregateScope
-      ? `Сводные показатели ${scopeName} по всем учреждениям. Персональные данные пациентов в сводку не входят.`
-      : chiefScope
-        ? 'Показатели больницы: пациенты, стационар, загрузка отделений и последние события доступной области.'
-        : departmentScope
-          ? 'Показатели отделения: сотрудники, занятость коек и последние события доступной области.'
-          : patientAccess || hospitalAccess || user.roles.includes('analyst')
-            ? 'Сводка по доступным медицинским организациям: пациенты, стационар, загрузка отделений и последние события.'
-            : 'Организации, лаборатории и последние события вашей рабочей области.';
-
+  const desk = departmentScope || hasRole(user.roles, ['doctor','registrar']);
+  const title = user.roles.includes('doctor') ? 'Приём пациентов' : user.roles.includes('registrar') ? 'Регистратура'
+    : departmentScope ? 'Отделение' : technicalOnly ? 'Администрирование' : laboratoryOnly ? 'Лаборатория'
+    : aggregateScope ? 'Сводка по учреждениям' : chiefScope ? 'Больница' : 'Обзор';
   return (
-    <div className="dash" aria-busy={query.isPending || query.isFetching}>
-      <div className="dash-atmosphere" aria-hidden="true">
-        <span className="dash-aurora dash-aurora-a" />
-        <span className="dash-aurora dash-aurora-b" />
-        <span className="dash-aurora dash-aurora-c" />
-        <span className="dash-streaks" />
-        <span className="dash-stars" />
-        <span className="dash-grid" />
-        <span className="dash-grain" />
-        <span className="dash-vignette" />
+    <div className="dash">
+      <h1 className="desk-title">{title}</h1>
+      <div className={desk ? 'desk-grid' : 'desk-grid desk-wide'}>
+        {desk && <PatientDesk department={departmentScope}/>}
+        <section className="work-actions" aria-label="Быстрые действия">
+          {desk && <h2>Действия</h2>}
+          {dockActions.map(({to,label,icon:Icon})=><Link key={to} to={to}><Icon size={17} strokeWidth={1.6} aria-hidden="true"/>{label}</Link>)}
+        </section>
       </div>
-
-      <section className="work-actions" aria-label="Быстрые действия">
-        {dockActions.map(({ to, label, icon: Icon }) => (
-          <Link key={to} to={to}><Icon size={18} aria-hidden="true" />{label}</Link>
-        ))}
-      </section>
-      <div className="dash-hero">
-        <Panel className="dash-card dash-greeting" delay={0}>
-          <div className="dash-greeting-top">
-            <span className="dash-eyebrow">{scopeLabel ?? 'Рабочее пространство'}</span>
-            <span className="dash-live"><span aria-hidden="true" />{query.isError ? 'Ошибка загрузки' : query.isFetching ? 'Обновление' : 'Данные загружены'}</span>
-          </div>
-          <h1 className="dash-greeting-title">{dayPart(now.getHours())}, <span>{givenName(user.displayName || user.login)}</span></h1>
-          <p className="dash-greeting-text">{description}</p>
-          <div className="dash-chips">
-            <span className="dash-chip"><ShieldCheck size={13} strokeWidth={1.7} aria-hidden="true" />{user.roles.map(role => roleNames[role]).join(' · ')}</span>
-            {aggregateScope && <span className="dash-chip"><Eye size={13} strokeWidth={1.7} aria-hidden="true" />Без персональных данных</span>}
-            {user.organizations.length > 0 && <span className="dash-chip"><Building2 size={13} strokeWidth={1.7} aria-hidden="true" />{user.organizations.length} {plural(user.organizations.length, ['организация', 'организации', 'организаций'])}</span>}
-          </div>
-        </Panel>
-
-        <Panel className="dash-card dash-date" delay={0.06}>
-          <div className="dash-date-head">
-            <span>{weekdayLabel}</span>
-            <time className="dash-date-time" dateTime={now.toISOString()}>{timeLabel}</time>
-          </div>
-          <time className="dash-date-value" dateTime={isoDay} aria-label={fullDateLabel}>
-            <strong className="dash-date-day">{now.getDate()}</strong>
-            <span className="dash-date-meta"><span>{monthLabel}</span><span>{yearLabel}</span></span>
-          </time>
-        </Panel>
-      </div>
-
       {query.isPending ? <SkeletonCards /> : query.isError ? <Panel className="dash-card dash-panel"><ErrorState error={query.error} retry={() => void query.refetch()} /></Panel> : data && <>
         <div className={`dash-kpis ${technicalOnly ? 'dash-kpis-technical' : ''}`}>
           <StatCard index={0} label={aggregateScope ? 'Медорганизации' : chiefScope ? 'Организации больницы' : 'Медорганизации'} value={data.organizations} subtitle={aggregateScope ? `Учреждения ${scopeName}` : chiefScope ? 'Больница и её поликлиники' : 'В вашей области доступа'} icon={Building2} color="mint" to="/organizations" />
@@ -288,7 +235,6 @@ export function DashboardPage() {
                 <div className="dash-capacity-total"><dt>Всего коек</dt><dd>{number(capacity.beds)}</dd></div>
               </dl>
             </div>
-            <div className="dash-capacity-foot"><HeartPulse size={13} aria-hidden="true" /><span>Показатели рассчитаны по базе данных</span></div>
           </Panel>}
         </div>
       </>}

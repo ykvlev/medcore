@@ -311,7 +311,7 @@ internal static class ReportExport
         long number => number.ToString(CultureInfo.InvariantCulture),
         int number => number.ToString(CultureInfo.InvariantCulture),
         bool flag => flag ? "да" : "нет",
-        _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? ""
+        _ => DisplayNames.Format(Convert.ToString(value, CultureInfo.InvariantCulture) ?? "")
     };
 
     private static string RuDate(string isoDate) =>

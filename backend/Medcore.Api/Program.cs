@@ -12,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new DisplayNames()));
 // За обратным прокси (Caddy) реальные схема и адрес клиента приходят в заголовках:
 // без этого cookie не помечается Secure, а ограничение входа считает всех одним IP.
 builder.Services.Configure<ForwardedHeadersOptions>(options =>

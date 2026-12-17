@@ -11,3 +11,9 @@ frontend
 **/node_modules
 **/dist
 *.dump
+
+.local/
+.env
+**/.env*
+LOCAL-ACCESS.md
+0*/
