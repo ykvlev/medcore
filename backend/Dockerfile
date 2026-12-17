@@ -15,6 +15,7 @@ COPY --from=build /app .
 # Шрифт с кириллицей кладётся рядом с приложением: в образе .NET шрифтов нет,
 # а установка пакетов зависит от доступности репозиториев в сборочной сети.
 COPY backend/fonts/ /app/fonts/
+COPY database/migrations/007*.sql database/migrations/008*.sql database/seeds/cloud-logistics.sql /app/upgrade/
 # Порт задаёт хостинг (Render передаёт PORT); локально приложение слушает 5180.
 ENV ASPNETCORE_ENVIRONMENT=Production
 EXPOSE 8080

@@ -233,8 +233,8 @@ function EditUserForm({ user, onClose }: { user: AdminUser; onClose: () => void 
 }
 
 export function AdminPage() {
-  const [tab, setTab] = useState<'users' | 'audit'>('users');
-  const [creating, setCreating] = useState(false);
+  const [tab, setTab] = useState<'users' | 'audit'>(() => new URLSearchParams(window.location.search).get('action') === 'audit' ? 'audit' : 'users');
+  const [creating, setCreating] = useState(() => new URLSearchParams(window.location.search).get('action') === 'create');
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
   const [toggleUser, setToggleUser] = useState<AdminUser | null>(null);
   const [from, setFrom] = useState('');

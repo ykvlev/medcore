@@ -56,25 +56,23 @@ public sealed partial class MedcoreStore
 
     // ---------- Политики доступа ----------
 
-    // system_admin и сводные роли видят всё; organization_admin — свои учреждения;
-    // больничные роли — только свою больницу; остальные авторизованные роли читают
-    // справочник целиком, как и раньше.
-    private static long[]? OrganizationListScope(UserAccess access) =>
-        access.HasRole("system_admin") || AccessPolicies.CanReadAllOrganizations(access) ? null
-        : access.HasRole("organization_admin") ? access.OrganizationIdsFor("organization_admin")
-        : AccessPolicies.IsHospitalReader(access) ? AccessPolicies.HospitalReadOrganizationIds(access)
-        : null;
+    // null — глобальное чтение. Пустой набор не даёт доступа ни к одному учреждению.
+    private async Task<long[]?> OrganizationListScopeAsync(UserAccess access, CancellationToken cancellationToken)
+    {
+        if (access.HasRole("system_admin") || AccessPolicies.CanReadAllOrganizations(access))
+            return null;
+        var ids = access.OrganizationIds;
+        if (access.HasRole("lab_staff"))
+        {
+            var served = await RowsAsync("""
+                SELECT DISTINCT organization_id FROM project.laboratory_contracts
+                WHERE laboratory_id = ANY(@labs) AND is_active AND CURRENT_DATE BETWEEN valid_from AND valid_until
+                """, new() { ["labs"] = access.LaboratoryIds }, cancellationToken);
+            ids = ids.Concat(served.Select(x => (long)x["organization_id"]!)).Distinct().ToArray();
+        }
+        return ids;
+    }
 
-    private static bool CanReadOrganization(UserAccess access, long organizationId) =>
-        access.HasRole("system_admin")
-        || AccessPolicies.CanReadAllOrganizations(access)
-        || (access.HasRole("organization_admin") && access.OrganizationIdsFor("organization_admin").Contains(organizationId))
-        || (AccessPolicies.IsHospitalReader(access)
-            && AccessPolicies.HospitalReadOrganizationIds(access).Contains(organizationId))
-        || (!access.HasRole("organization_admin") && !AccessPolicies.IsHospitalReader(access));
-
-    // Структуру меняют администратор организации и главный врач; заместитель
-    // главного врача структуру не меняет (контракт ролей).
     private static bool ManagesOrganization(UserAccess access, long organizationId) =>
         access.HasRole("system_admin")
         || (AccessPolicies.CanManageStructure(access)
@@ -88,7 +86,7 @@ public sealed partial class MedcoreStore
         ValidatePage(page, pageSize, search);
         if (type is not null && type is not ("hospital" or "polyclinic"))
             throw new ApplicationFault(400, "Тип учреждения: hospital или polyclinic");
-        var scope = OrganizationListScope(access);
+        var scope = await OrganizationListScopeAsync(access, cancellationToken);
         var search2 = string.IsNullOrWhiteSpace(search) ? null : Pattern(search);
         var parameters = new Dictionary<string, object?>
         {
@@ -133,6 +131,9 @@ public sealed partial class MedcoreStore
     public async Task<OrganizationCard> OrganizationCardAsync(UserAccess access, long id,
         CancellationToken cancellationToken)
     {
+        var scope = await OrganizationListScopeAsync(access, cancellationToken);
+        if (scope is not null && !scope.Contains(id))
+            throw new ApplicationFault(403, "Учреждение вне вашей области доступа");
         var header = await RowsAsync("""
             SELECT o.id, o.name, o.organization_type AS "organizationType", o.address, o.phone,
                 o.is_active AS "isActive", p.hospital_id AS "parentHospitalId",
@@ -143,7 +144,6 @@ public sealed partial class MedcoreStore
             WHERE o.id = @id
             """, new() { ["id"] = id }, cancellationToken);
         if (header.Count == 0) throw new ApplicationFault(404, "Учреждение не найдено");
-        if (!CanReadOrganization(access, id)) throw new ApplicationFault(403, "Учреждение вне вашей области доступа");
         var rows = await RowsAsync("""
             SELECT b.id AS "buildingId", b.code AS "buildingNumber",
                 d.id AS "departmentId", d.name AS "departmentName", ds.name AS "specialization",

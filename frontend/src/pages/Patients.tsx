@@ -76,7 +76,7 @@ export function PatientsPage() {
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [dialog, setDialog] = useState<'create' | Patient | null>(null);
+  const [dialog, setDialog] = useState<'create' | Patient | null>(() => user?.roles.includes('registrar') && new URLSearchParams(window.location.search).get('action') === 'create' ? 'create' : null);
   const canEdit = !!user && hasRole(user.roles, ['registrar']);
   useEffect(() => { const timer = setTimeout(() => { setSearch(searchInput.trim()); setPage(1); }, 300); return () => clearTimeout(timer); }, [searchInput]);
   const query = useQuery({ queryKey: ['patients', search, page], queryFn: () => api<Paged<Patient>>(`/patients?${new URLSearchParams({ search, page: String(page), pageSize: '15' })}`), placeholderData: keepPreviousData });

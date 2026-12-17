@@ -24,3 +24,5 @@ public sealed record SupplyOrderItemRequest(
     [property: Range(1, long.MaxValue)] long ItemId,
     decimal Quantity,
     decimal UnitPrice);
+
+public sealed record SupplyRegistration(string Code, string Name, string Unit, string Category, decimal Minimum);

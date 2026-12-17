@@ -37,9 +37,9 @@ function TransportForm({ onClose }: { onClose: () => void }) {
   const [vehicle, setVehicle] = useState('');
   const [accompanyingId, setAccompanyingId] = useState('');
   const [validation, setValidation] = useState<string | null>(null);
-  const organizations = useQuery({ queryKey: ['organizations'], queryFn: () => api<ItemList<Organization>>('/organizations') });
-  const organizationItems = useMemo(() => payloadItems(organizations.data).filter(item => item.isActive), [organizations.data]);
-  const sourceOptions = user?.organizations.length ? user.organizations : organizationItems.map(item => ({ id: item.id, name: item.name }));
+  const organizations = useQuery({ queryKey: ['transport-destinations'], queryFn: () => api<ItemList<Pick<Organization, 'id' | 'name'>>>('/transports/destinations') });
+  const organizationItems = payloadItems(organizations.data);
+  const sourceOptions = user?.organizations ?? [];
   const destinationOptions = organizationItems.filter(item => String(item.id) !== fromId);
   const employees = useQuery({
     queryKey: ['employees', 'transport', fromId],

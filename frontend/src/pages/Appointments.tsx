@@ -330,14 +330,14 @@ export function AppointmentsPage() {
   const physicianId = user?.roles.includes('doctor') ? user.employeeId : null;
   const canCancelOthers = !!user && hasRole(user.roles, ['registrar', 'chief_physician', 'deputy_chief_physician']);
   const canBook = !!user && hasRole(user.roles, ['registrar', 'doctor', 'chief_physician', 'deputy_chief_physician']);
-  const [tab, setTab] = useState<Tab>('slots');
+  const [tab, setTab] = useState<Tab>(() => new URLSearchParams(window.location.search).get('action') === 'visits' ? 'appointments' : canManageSchedules && new URLSearchParams(window.location.search).get('action') === 'schedule' ? 'schedule' : 'slots');
   const [organizationId, setOrganizationId] = useState('');
   const [specializationId, setSpecializationId] = useState('');
   const [dateFrom, setDateFrom] = useState(() => todayValue());
   const [dateTo, setDateTo] = useState(() => shiftDate(todayValue(), 7));
   const [onlyFree, setOnlyFree] = useState(true);
   const [selectedSlot, setSelectedSlot] = useState<AppointmentSlot | null>(null);
-  const [addingSchedule, setAddingSchedule] = useState(false);
+  const [addingSchedule, setAddingSchedule] = useState(() => canManageSchedules && new URLSearchParams(window.location.search).get('action') === 'schedule');
   const [deletingSchedule, setDeletingSchedule] = useState<ScheduleRow | null>(null);
   const [appointmentStatus, setAppointmentStatus] = useState<'all' | 'scheduled' | 'completed' | 'cancelled'>('all');
   const [appointmentDate, setAppointmentDate] = useState('');

@@ -15,11 +15,11 @@ public sealed partial class MedcoreStore
         return parameters;
     }
 
-    private const string ClinicalScope = """
+    private static string ClinicalScope => """
         SELECT c.id, c.organization_id, (c.status='open' AND c.opened_at<=now() AND p.is_active) AS writable
         FROM project.medical_cases c JOIN project.patients p ON p.id=c.patient_id
         WHERE c.id=@cid AND c.patient_id=@patient AND (
-        """ + CareCaseSql + ")";
+        """ + CareCaseSql + ") AND (" + CurrentDoctorPatientSql + ")";
 
     private const string ClinicalTeam = """
         SELECT e.id, concat_ws(' ',e.last_name,e.first_name,e.middle_name) AS name,

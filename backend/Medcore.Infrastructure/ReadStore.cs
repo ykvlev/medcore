@@ -7,17 +7,9 @@ public sealed partial class MedcoreStore
 {
     public async Task<object> OrganizationsAsync(UserAccess access, CancellationToken cancellationToken)
     {
-        var ids = access.OrganizationIds;
-        if (access.HasRole("lab_staff"))
-        {
-            var served = await RowsAsync("""
-                SELECT DISTINCT organization_id FROM project.laboratory_contracts
-                WHERE laboratory_id = ANY(@labs) AND is_active AND CURRENT_DATE BETWEEN valid_from AND valid_until
-                """, new() { ["labs"] = access.LaboratoryIds }, cancellationToken);
-            ids = ids.Concat(served.Select(x => (long)x["organization_id"]!)).Distinct().ToArray();
-        }
+        var ids = await OrganizationListScopeAsync(access, cancellationToken);
         var organizations = db.Organizations.AsNoTracking();
-        if (!access.HasRole("system_admin") && !AccessPolicies.CanReadAllOrganizations(access))
+        if (ids is not null)
             organizations = organizations.Where(o => ids.Contains(o.Id));
         var items = await organizations.OrderBy(o => o.Name).Select(o => new
         {
@@ -79,7 +71,7 @@ public sealed partial class MedcoreStore
             LEFT JOIN LATERAL (SELECT concat_ws(' ',e.last_name,e.first_name,e.middle_name) AS full_name
                 FROM project.attending_physician_history a JOIN project.employees e ON e.id = a.doctor_id
                 WHERE a.hospitalization_id = h.id ORDER BY a.started_at DESC LIMIT 1) attending ON true
-            WHERE o.id = ANY(@manager_orgs) OR {PatientAccessSql}
+            WHERE {HospitalReadPredicate(access)}
             ORDER BY h.admitted_at DESC,h.id LIMIT 200
             """, parameters, cancellationToken);
         return new { items = rows };

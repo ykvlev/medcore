@@ -261,7 +261,7 @@ export function HospitalizationsPage() {
   const [filter, setFilter] = useState<'active' | 'discharged' | 'all'>('active');
   const [page, setPage] = useState(1);
   const [detailId, setDetailId] = useState<number | null>(null);
-  const [action, setAction] = useState<ActionState | { type: 'admit' } | null>(null);
+  const [action, setAction] = useState<ActionState | { type: 'admit' } | null>(() => user?.roles.includes('doctor') && new URLSearchParams(window.location.search).get('action') === 'admit' ? { type: 'admit' } : null);
   const canTreat = !!user && hasRole(user.roles, ['doctor']);
   const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
   if (filter !== 'all') params.set('status', filter);

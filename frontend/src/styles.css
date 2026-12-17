@@ -39,3 +39,69 @@
 @media(max-width:700px){.main-content{padding:24px 17px}.topbar{padding:0 17px;height:72px}.brand-wordmark{font-size:13px;letter-spacing:1.1px}.user-identity>div{display:none}.user-avatar{width:31px;height:31px;font-size:10px}.identity-chevron{display:none}.page-heading{align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:23px}.page-heading h1{font-size:23px}.page-heading p{font-size:10px;max-width:330px}.page-heading .eyebrow{font-size:8px;letter-spacing:1.4px}.live-label{font-size:8px;padding:7px 9px}.heading-action{margin-left:auto}.heading-action .button{font-size:10px;padding:8px 10px;min-height:34px}.stats-grid{gap:11px}.stat-card{padding:17px 15px;min-height:161px;border-radius:17px}.stat-value{font-size:28px}.stat-label{font-size:10px}.stat-subtitle{font-size:8px;line-height:1.6}.stat-icon{height:32px;width:32px;border-radius:10px}.stat-top{margin-bottom:12px}.stat-card svg{width:17px}.stat-card .stat-arrow{width:14px}.glass-panel{border-radius:18px}.activity-panel,.departments-panel,.events-panel,.capacity-panel{padding:18px}.panel-heading h2{font-size:12px}.panel-heading p{font-size:9px}.period-label{font-size:8px;padding:6px 8px}.chart-legend{font-size:8px;gap:15px}.departments-panel .occupancy-list{grid-template-columns:1fr;gap:20px}.organization-grid{grid-template-columns:1fr}.organization-card{padding:22px;min-height:255px}.table-toolbar{padding:16px;gap:12px;flex-wrap:wrap}.table-toolbar .search-field{max-width:none;min-width:0}.table-result-count{font-size:9px}.data-table th,.data-table td{padding-left:15px;padding-right:15px}.data-table th:first-child,.data-table td:first-child{padding-left:16px}.data-table th:last-child,.data-table td:last-child{padding-right:16px}.table-pagination{padding:11px 15px}.segmented-control>button{font-size:9px;padding:7px 10px}.directory-toolbar .segmented-control{width:100%;justify-content:space-between}.workspace-footer{padding:0 17px 18px;font-size:8px;gap:15px}.workspace-footer>span:last-child{text-align:right;line-height:1.7}.workspace-footer>span:first-child{font-size:8px}.dialog-surface{padding:24px 21px 20px}.dialog-header h2{font-size:21px}.dialog-header p{font-size:10px}.dialog-actions{flex-wrap:wrap}.form-required{width:100%;max-width:none;flex-basis:100%;margin-bottom:5px;font-size:8px}.form-grid{gap:17px}.form-dialog{max-width:calc(100vw - 24px)}.patient-profile{margin-bottom:24px}.patient-info-panel,.patient-history-panel{padding:22px}.patient-info-panel .patient-facts{grid-template-columns:1fr}.patient-timeline{margin-left:12px}.timeline-event{padding-left:26px}.toast-stack{bottom:18px;right:15px;left:94px;max-width:none}.toast{padding:12px;font-size:10px}.error-state{padding:30px 20px;text-align:center;gap:15px}.error-state .button{margin:5px 0 0}.error-state>div{width:100%}.login-header{padding:23px 25px}.login-edition{display:none}.login-main{display:block;max-width:440px;padding:15px 22px 35px}.login-intro{padding:0;margin-bottom:28px}.login-intro .eyebrow{margin-bottom:15px;font-size:8px;letter-spacing:1px}.login-intro h1{font-size:31px;letter-spacing:-1px}.login-intro>p,.login-features,.login-art{display:none}.login-card{padding:28px 25px 23px}.login-card h2{font-size:22px}.login-card-icon{width:38px;height:38px;margin-bottom:18px}.login-footer{padding:0 25px 24px;font-size:8px;gap:20px}.login-footer>span:last-child{text-align:right;line-height:1.7}.connection-screen .error-state{min-height:200px}.skip-link{left:90px}}
 @media(max-width:440px){.sidebar{width:67px;padding-left:5px;padding-right:5px}.workspace{margin-left:67px}.sidebar .brand-mark{width:37px;height:37px;border-radius:12px}.nav-item{font-size:7.5px;min-height:55px}.nav-item svg{width:19px;height:19px}.nav-item-active::before{left:-5px}.sidebar-divider{margin-top:20px;margin-bottom:16px}.main-content{padding-left:12px;padding-right:12px}.topbar{padding-left:13px;padding-right:13px}.stat-card{padding:14px 11px}.stat-label{font-size:9px}.stat-subtitle{font-size:7px;line-height:1.7}.stat-value{font-size:26px}.stat-icon{width:29px;height:29px;border-radius:9px}.page-heading h1{font-size:22px}.live-label{display:none}.stats-grid{gap:9px}.form-grid{grid-template-columns:1fr}.field-wide{grid-column:auto}.events-panel .event-row time{font-size:8px;max-width:82px;white-space:normal;line-height:1.6}.capacity-body{padding-left:0;gap:22px}.occupancy-ring{width:105px;height:105px}.capacity-numbers{min-width:95px}.toast-stack{left:79px}.organization-card{padding:20px}.segmented-control>button{font-size:8px;padding-left:8px;padding-right:8px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}.ambient-orb{animation:none;will-change:auto}.button:hover{transform:none}}
+
+/* Рабочая область */
+:root { --muted:#afbbca; --border:#31404c; --surface:rgba(26,35,45,.96); }
+.app-shell .ambient-scene {background:radial-gradient(ellipse at 75% 0,#18282e,transparent 55%),#10161e}
+.app-shell .ambient-scene>*, .login-art {display:none}
+.login-intro {padding-bottom:0}
+.glass-panel,.form-dialog {border-radius:14px; background:var(--surface); border-color:var(--border); box-shadow:none}
+.sidebar,.topbar,.form-dialog,.form-dialog::backdrop,.login-card {backdrop-filter:none;-webkit-backdrop-filter:none}
+.sidebar,.topbar {background:#111922; border-color:#24313d}
+.sidebar {padding-block:12px}
+.sidebar-divider {margin:12px 0}
+.sidebar nav {gap:4px}
+.sidebar-bottom {padding-top:8px}
+.nav-item {color:#bac7d6; font-size:11px; gap:4px; border-radius:8px; min-height:54px; line-height:1.3}
+.nav-item-active,.nav-item-active:hover {background:#1c3837;color:#94efd1;box-shadow:inset 3px 0 var(--mint)}
+.nav-item-active::before {display:none}
+.topbar {height:66px}
+.user-identity strong,.brand-wordmark .workspace-label,.today {font-size:13px;color:#d6dfe9}
+.user-identity>div>span,.workspace-footer {font-size:12px;color:var(--muted)}
+.page-heading {margin-bottom:20px;flex-wrap:wrap}
+.page-heading p,.dialog-header p,.empty-state p,.login-card>p,.timeline-event p,.panel-heading p {font-size:13px;color:var(--muted)}
+.panel-heading h2,.timeline-event h3 {font-size:16px;font-weight:600}
+.button,.heading-action .button,.field label,.segmented-control>button,.back-link,.toast {font-size:13px}
+.button-primary {background:#77debf;box-shadow:none;font-weight:600}
+.button:hover:not(:disabled) {transform:none}
+.field input,.field select,.field textarea,.search-field>input,.patient-facts dd {font-size:14px;color:#edf4fa}
+.field input,.field select,.search-field {background:#111a23;border-color:#405061}
+.field input::placeholder,.search-field>input::placeholder {font-size:13px;color:#99a9bb}
+.field-hint,.patient-facts dt,.person-cell small,.name-with-meta>span,.cell-date,.table-result-count,.table-pagination,.timeline-event time,.muted {font-size:12px;color:var(--muted)}
+.field-error,.form-error {font-size:13px}
+.data-table {font-size:14px;line-height:1.45;font-variant-numeric:tabular-nums}
+.data-table th {background:#141e28;color:#afc1d4;font-size:12px;font-weight:600}
+.data-table td {padding-block:12px;color:#d4dfeb;border-color:#2b3845}
+.data-table tbody tr:hover {background:#23333f}
+.data-table strong {color:#f3f7fb;font-weight:550}
+.badge,.profile-tags>span {font-size:12px}
+.segmented-control {max-width:100%;overflow-x:auto}
+@media(min-width:1000px) {
+  .sidebar {width:218px}
+  .workspace {margin-left:218px}
+  .sidebar .brand-mark {align-self:flex-start;margin-left:8px;background:none;border:none;box-shadow:none;height:40px}
+  .sidebar-divider {width:100%}
+  .nav-item {flex-direction:row;justify-content:flex-start;gap:11px;padding:0 11px;min-height:42px;font-size:14px}
+  .nav-item svg {width:19px}
+}
+@media(min-width:701px) and (max-width:999px) {
+  .sidebar {width:104px;padding-inline:4px}
+  .workspace {margin-left:104px}
+  .nav-item {overflow-wrap:anywhere}
+}
+@media(max-width:700px) {
+  .sidebar {position:sticky;top:0;width:100%;height:66px;flex-direction:row;padding:4px;border-bottom:1px solid var(--border)}
+  .sidebar .brand-mark,.sidebar-divider {display:none}
+  .sidebar nav {flex-direction:row;overflow-x:auto;overflow-y:hidden;min-width:0}
+  .sidebar-bottom {width:auto;margin:0;padding:0;border-left:1px solid var(--border)}
+  .nav-item {width:auto;flex:none;padding-inline:10px;font-size:12px}
+  .workspace {margin:0}
+  .topbar {height:54px}
+  .user-identity>div {display:flex;max-width:135px}
+  .user-identity>div>span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .toast-stack {left:15px}
+  .field input,.field select,.search-field>input {font-size:16px}
+  .form-grid {grid-template-columns:minmax(0,1fr)}
+  .table-pagination,.heading-action,.table-toolbar {flex-wrap:wrap;gap:8px;max-width:100%}
+  .heading-action .button {white-space:normal}
+}

@@ -312,7 +312,8 @@ public sealed partial class MedcoreStore(MedcoreDbContext dbContext, NpgsqlDataS
     private const string CareCaseSql = """
         c.organization_id = ANY(@doctor_orgs) AND (
             EXISTS (SELECT 1 FROM project.appointments a JOIN project.appointment_doctors ad ON ad.appointment_id = a.id
-                    WHERE a.case_id = c.id AND ad.doctor_id = @employee)
+                    WHERE a.case_id = c.id AND ad.doctor_id = @employee
+                      AND a.status IN ('scheduled','completed'))
             OR EXISTS (SELECT 1 FROM project.case_diagnoses cd WHERE cd.case_id = c.id AND cd.doctor_id = @employee)
             OR EXISTS (SELECT 1 FROM project.medical_record_entries me WHERE me.case_id = c.id AND me.doctor_id = @employee)
             OR EXISTS (SELECT 1 FROM project.prescriptions pr WHERE pr.case_id = c.id AND pr.doctor_id = @employee)
@@ -353,7 +354,18 @@ public sealed partial class MedcoreStore(MedcoreDbContext dbContext, NpgsqlDataS
             WHERE h.patient_id = p.id AND hb.hospital_id = ANY(@hospital_orgs))
         """;
 
-    private static readonly string PatientAccessSql = $"(({RegistrarPatientSql}) OR ({HospitalPatientSql}) OR EXISTS (SELECT 1 FROM project.medical_cases c WHERE c.patient_id = p.id AND ({CareCaseSql})))";
+    // Прошлая консультация сама по себе не даёт бессрочного доступа к карте.
+    // Для текущего пациента доступны прошлые случаи с участием этого же врача.
+    private static readonly string CurrentDoctorPatientSql = $"""
+        EXISTS (SELECT 1 FROM project.medical_cases c WHERE c.patient_id = p.id
+            AND c.status = 'open' AND c.opened_at <= CURRENT_TIMESTAMP AND ({CareCaseSql}))
+        OR EXISTS (SELECT 1 FROM project.appointment_slots slot WHERE slot.patient_id = p.id
+            AND slot.organization_id = ANY(@doctor_orgs) AND slot.doctor_id = @employee
+            AND slot.status = 'booked')
+        """;
+
+    private static readonly string PatientAccessSql =
+        $"(({RegistrarPatientSql}) OR ({HospitalPatientSql}) OR ({CurrentDoctorPatientSql}))";
 
     // Случаи, доступные пользователю: области регистратора/больницы и лечебные связи врача.
     private static readonly string AllowedCaseSql = $"c.organization_id = ANY(@reg_orgs) OR c.organization_id = ANY(@hospital_orgs) OR ({CareCaseSql})";

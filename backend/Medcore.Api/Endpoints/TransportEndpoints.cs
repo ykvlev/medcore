@@ -9,6 +9,10 @@ public static class TransportEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)
     {
+        api.MapGet("/transports/destinations", async (HttpContext context, MedcoreStore store,
+            CancellationToken ct) => Results.Ok(await store.TransportDestinationsAsync(Access(context), ct)))
+            .WithSummary("Названия учреждений для оформления перевозки");
+
         api.MapGet("/transports", async (HttpContext context, MedcoreStore store, string? status, int? page,
             int? pageSize, CancellationToken ct) =>
             Results.Ok(await store.TransportsPageAsync(Access(context), status, page ?? 1, pageSize ?? 20, ct)))

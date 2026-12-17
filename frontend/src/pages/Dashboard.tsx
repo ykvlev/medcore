@@ -13,7 +13,6 @@ import { date, hasRole, number, percent, roleNames, workspaceScopeLabel } from '
 import type { Dashboard } from '../types';
 import { Empty, ErrorState, Panel, PanelHeading, SkeletonCards } from '../components/ui';
 import { MonthlyChart } from '../components/MonthlyChart';
-import { DashboardDock } from '../components/DashboardDock';
 import type { DashboardDockAction } from '../components/DashboardDock';
 import './Dashboard.css';
 
@@ -99,7 +98,6 @@ export function DashboardPage() {
   const employeeAccess = hasRole(user.roles, ['organization_admin', 'doctor', 'registrar', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
   const hospitalAccess = hasRole(user.roles, ['organization_admin', 'doctor', 'registrar', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
   const reportsAccess = hasRole(user.roles, ['organization_admin', 'analyst', 'chief_physician', 'deputy_chief_physician', 'head_of_department', 'minister_of_health', 'governor']);
-  const labAccess = hasRole(user.roles, ['lab_staff', 'organization_admin', 'analyst', 'doctor', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
   const scopeLabel = workspaceScopeLabel(user.roles);
   const scopeName = user.roles.includes('minister_of_health') ? 'города' : 'региона';
   const capacity = data && data.beds !== null && data.occupiedBeds !== null && data.occupancyPercent !== null
@@ -114,14 +112,47 @@ export function DashboardPage() {
   const isoDay = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   const dockActions: DashboardDockAction[] = [];
-  if (hospitalAccess) dockActions.push({ to: '/appointments', label: user.roles.includes('registrar') ? 'Запись на приём' : 'Расписание', icon: Clock3 });
-  if (patientAccess) dockActions.push({ to: '/patients', label: 'Пациенты', icon: Users });
-  if (employeeAccess && (chiefScope || departmentScope)) dockActions.push({ to: '/employees', label: 'Персонал', icon: Stethoscope });
-  if (hospitalAccess) dockActions.push({ to: '/hospitalizations', label: 'Стационар', icon: BedDouble });
-  if (reportsAccess) dockActions.push({ to: '/reports', label: 'Отчёты', icon: ChartNoAxesCombined });
-  if (labAccess) dockActions.push({ to: '/laboratories', label: 'Лаборатории', icon: Microscope });
-  dockActions.push({ to: '/organizations', label: 'Организации', icon: Building2 });
-  if (technicalOnly) dockActions.push({ to: '/admin', label: 'Администрирование', icon: ShieldCheck });
+  const add = (to: string, label: string, icon: LucideIcon) => {
+    if (!dockActions.some(a => a.to === to)) dockActions.push({ to, label, icon });
+  };
+  if (user.roles.includes('registrar')) {
+    add('/patients?action=create', 'Новый пациент', Plus);
+    add('/appointments', 'Записать на приём', Clock3);
+    add('/patients', 'Найти пациента', Users);
+  }
+  if (user.roles.includes('doctor')) {
+    add('/appointments?action=visits', 'Мои приёмы', Clock3);
+    add('/patients', 'Открыть карту пациента', Users);
+    add('/laboratories?action=order', 'Назначить исследование', Microscope);
+    add('/hospitalizations?action=admit', 'Оформить поступление', BedDouble);
+  }
+  if (user.roles.includes('lab_staff')) {
+    add('/laboratories?status=pending', 'Внести результаты', Microscope);
+    add('/laboratories?status=completed', 'Готовые исследования', Layers3);
+  }
+  if (user.roles.includes('system_admin')) {
+    add('/admin?action=create', 'Новый пользователь', Plus);
+    add('/admin', 'Управление ролями', Users);
+    add('/admin?action=audit', 'Журнал аудита', ShieldCheck);
+  }
+  if (chiefScope || user.roles.includes('organization_admin')) {
+    add('/appointments?action=schedule', 'Добавить расписание', Clock3);
+    add('/supplies?action=order', 'Заказать поставку', Plus);
+    add('/procurement', 'Закупки', Layers3);
+    add('/reports?kind=doctors', 'Нагрузка врачей', Stethoscope);
+  }
+  if (departmentScope) {
+    add('/hospitalizations', 'Пациенты стационара', BedDouble);
+    add('/employees', 'Сотрудники отделения', Users);
+    add('/supplies', 'Остатки на складе', Layers3);
+  }
+  if (reportsAccess && !chiefScope && !user.roles.includes('organization_admin')) {
+    add('/reports?kind=occupancy', 'Занятость коек', BedDouble);
+    if (!departmentScope) {
+      add('/reports?kind=patients', 'Пациенты по учреждениям', ChartNoAxesCombined);
+      add('/reports?kind=surgeries', 'Операции', Stethoscope);
+    }
+  }
 
   const description = laboratoryOnly
     ? 'Откройте очередь исследований, чтобы внести результаты или проверить выполненные заказы.'
@@ -154,6 +185,11 @@ export function DashboardPage() {
         <span className="dash-vignette" />
       </div>
 
+      <section className="work-actions" aria-label="Быстрые действия">
+        {dockActions.map(({ to, label, icon: Icon }) => (
+          <Link key={to} to={to}><Icon size={18} aria-hidden="true" />{label}</Link>
+        ))}
+      </section>
       <div className="dash-hero">
         <Panel className="dash-card dash-greeting" delay={0}>
           <div className="dash-greeting-top">
@@ -257,7 +293,7 @@ export function DashboardPage() {
         </div>
       </>}
 
-      <DashboardDock actions={dockActions} />
+
     </div>
   );
 }

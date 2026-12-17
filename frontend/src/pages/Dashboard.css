@@ -229,3 +229,29 @@
 }
 /* на узких экранах док не должен перекрывать подпись подвала */
 @media(max-width:600px){.app-shell:has(.dash) .workspace-footer{padding-bottom:94px}}
+
+/* Сводка рабочего места */
+.dash {padding-bottom:24px;--dash-dim:#b6c4d2}
+.dash-atmosphere,.dash-stat-glow,.dash .glass-panel::before,.dash-greeting::after,.dash-date::after {display:none}
+.dash .glass-panel {background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.dash .dash-greeting {background:transparent;border:none;padding:8px 0;gap:10px;min-height:0}
+.dash-greeting-title {font-size:clamp(23px,2.2vw,32px);letter-spacing:-.6px}
+.dash-greeting-text,.dash-stat-label,.dash-department-head,.dash-access p {font-size:14px;line-height:1.45}
+.dash-stat-subtitle,.dash-chip,.dash .panel-heading p,.dash-department-note,.dash .chart-legend,.dash-access small {font-size:12px;color:var(--dash-dim)}
+.dash .panel-heading h2 {font-size:16px}
+.dash-stat {min-height:0}
+.dash-stat-top {margin-bottom:10px}
+.dash-stat-value {font-variant-numeric:tabular-nums}
+.dash-stat-link:hover .glass-panel {border-color:#61988e;box-shadow:none;transform:none}
+@media(max-width:700px) {
+  .dash-date {display:none}
+  .dash-hero {grid-template-columns:1fr}
+  .dash-stat-label {font-size:13px}
+  .dash .chart-legend {flex-wrap:wrap}
+}
+.work-actions { display:flex; flex-wrap:wrap; gap:10px; }
+.work-actions a { display:flex; align-items:center; justify-content:center; gap:9px; padding:12px 17px; min-height:46px; color:#ecf4fc; background:#203042; border:1px solid #405368; border-radius:12px; text-decoration:none; font-size:15px; font-weight:550; }
+.work-actions a:first-child { background:#92e4d5; border-color:transparent; color:#102b30; }
+.work-actions a:hover { filter:brightness(1.13); }
+.work-actions a:focus-visible { outline:3px solid #fff; outline-offset:3px; }
+@media(max-width:680px){.work-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.work-actions a{font-size:14px;padding:10px;text-align:center}.work-actions svg{flex-shrink:0}.work-actions a:last-child:nth-child(odd){grid-column:1/-1}}

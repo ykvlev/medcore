@@ -1,8 +1,9 @@
+import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Boxes, ClipboardList, Package, Plus, Search, TriangleAlert, X } from 'lucide-react';
-import { createSupplyOrder, errorMessage, listDeficitSupplies, listSupplies, listSupplyOrders, receiveSupplyOrder } from '../api';
+import { api, listSuppliers, createSupplyOrder, errorMessage, listDeficitSupplies, listSupplies, listSupplyOrders, receiveSupplyOrder } from '../api';
 import { useAuth } from '../auth';
 import { date, hasRole, number } from '../format';
 import type { SupplyOrderRow, SupplyRow } from '../types';
@@ -16,7 +17,7 @@ const categoryLabel = (category: string) => categoryNames[category] || category 
 const orderStatusLabel = (status: string) => orderStatusNames[status] || status;
 const manageRoles = ['organization_admin', 'chief_physician', 'deputy_chief_physician'] as const;
 
-const money = (value: number) => new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(value);
+const money = (value: number) => new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 2 }).format(value);
 const quantity = (value: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
 
 interface OrderLine { key: number; itemId: string; quantity: string; unitPrice: string }
@@ -25,6 +26,7 @@ function SupplyOrderForm({ onClose }: { onClose: () => void }) {
   const client = useQueryClient();
   const toast = useToast();
   const supplies = useQuery({ queryKey: ['supplies', 'order-items'], queryFn: () => listSupplies() });
+  const vendors = useQuery({ queryKey: ['suppliers', 'options'], queryFn: () => listSuppliers() });
   const options = supplies.data ?? [];
   const nextKey = useRef(2);
   const [supplier, setSupplier] = useState('');
@@ -80,7 +82,8 @@ function SupplyOrderForm({ onClose }: { onClose: () => void }) {
       <div className="form-grid">
         <div className="field">
           <label htmlFor="order-supplier">Поставщик <span>*</span></label>
-          <input id="order-supplier" value={supplier} onChange={event => setSupplier(event.target.value)} autoComplete="off" placeholder="Название поставщика" />
+          <datalist id="order-vendors">{vendors.data?.map(v => <option key={v.id} value={v.name} />)}</datalist>
+          <input list="order-vendors" id="order-supplier"  value={supplier} onChange={event => setSupplier(event.target.value)} autoComplete="off" placeholder="Название поставщика" />
         </div>
         <div className="field">
           <label htmlFor="order-expected">Ожидаемая поставка <span>*</span></label>
@@ -135,9 +138,34 @@ export function SuppliesPage() {
   const [category, setCategory] = useState<'all' | 'medicine' | 'consumable'>('all');
   const [deficitOnly, setDeficitOnly] = useState(false);
   const [orderStatus, setOrderStatus] = useState<'all' | 'ordered' | 'received' | 'cancelled'>('all');
+  const [adding, setAdding] = useState(false);
+  const [detail, setDetail] = useState<SupplyOrderRow | null>(null);
+  const contents = useQuery({
+    queryKey: ['supply-orders', 'items', detail?.id], enabled: !!detail,
+    queryFn: () => api<{ name: string; unit: string; quantity: number; price: number }[]>(`/supply-orders/${detail?.id}/items`),
+  });
+  const register = useMutation({
+    mutationFn: (data: FormData) => api('/supplies', { method: 'POST', body: JSON.stringify({
+      code: data.get('code'), name: data.get('name'), unit: data.get('unit'), category: data.get('category'), minimum: Number(data.get('minimum')),
+    }) }),
+    onSuccess: () => {
+      setAdding(false); setSearchInput(''); setCategory('all'); setDeficitOnly(false);
+      void client.invalidateQueries({ queryKey: ['supplies'] });
+      toast('Позиция добавлена на склад');
+    },
+  });
   const [ordering, setOrdering] = useState(false);
   const canManage = !!user && hasRole(user.roles, [...manageRoles]);
   useEffect(() => { const timer = setTimeout(() => setSearch(searchInput.trim()), 300); return () => clearTimeout(timer); }, [searchInput]);
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (!canManage || params.get('action') !== 'order') return;
+    setTab('orders');
+    setOrdering(true);
+    const next = new URLSearchParams(params);
+    next.delete('action');
+    setParams(next, { replace: true });
+  }, [params, setParams, canManage]);
   const stock = useQuery({
     queryKey: ['supplies', search, category],
     queryFn: () => listSupplies({ search: search || undefined, category: category === 'all' ? undefined : category }),
@@ -178,7 +206,7 @@ export function SuppliesPage() {
     { accessorKey: 'expectedAt', header: 'Срок поставки', cell: ({ row }) => <span className="cell-date">{row.original.expectedAt ? date(row.original.expectedAt) : '—'}</span> },
     { id: 'itemCount', header: 'Позиций', cell: ({ row }) => <span className="cell-date">{number(row.original.itemCount)}</span> },
     { id: 'total', header: 'Сумма', cell: ({ row }) => <strong className="supply-order-sum">{money(row.original.total)}</strong> },
-    { id: 'actions', header: '', cell: ({ row }) => <div className="table-actions">{canManage && row.original.status === 'ordered' && <Button variant="secondary" className="supply-receive" disabled={receive.isPending} onClick={() => receive.mutate(row.original.id)}>Принять</Button>}</div> },
+    { id: 'actions', header: '', cell: ({ row }) => <div className="table-actions"><Button variant="ghost" onClick={() => setDetail(row.original)}>Состав</Button>{canManage && row.original.status === 'ordered' && <Button variant="secondary" className="supply-receive" disabled={receive.isPending} onClick={() => receive.mutate(row.original.id)}>Принять</Button>}</div> },
   ], [canManage, receive]);
   return <>
     <PageHeading eyebrow="Ресурсы / Снабжение" title="Снабжение" description="Остатки лекарств и расходников, дефицит и заказы на поставку" />
@@ -187,7 +215,8 @@ export function SuppliesPage() {
         <button type="button" className={tab === 'stock' ? 'selected' : ''} aria-pressed={tab === 'stock'} onClick={() => setTab('stock')}><Boxes size={14} /> Остатки</button>
         <button type="button" className={tab === 'orders' ? 'selected' : ''} aria-pressed={tab === 'orders'} onClick={() => setTab('orders')}><ClipboardList size={14} /> Заказы</button>
       </div>
-      <span className="table-result-count">{deficitCount > 0 ? `Ниже минимума: ${number(deficitCount)}` : 'Все остатки выше минимума'}</span>
+      {canManage && tab === 'stock' && <Button onClick={() => { register.reset(); setAdding(true); }}>Добавить позицию</Button>}
+      <span className="table-result-count">{deficit.isPending ? 'Проверяем остатки…' : deficit.isError ? 'Дефицит не рассчитан' : deficitCount > 0 ? `Ниже минимума: ${number(deficitCount)}` : 'Все остатки выше минимума'}</span>
     </div>
     {tab === 'stock' ? <Panel className="supplies-panel">
       <div className="table-toolbar table-toolbar-wrap">
@@ -198,7 +227,7 @@ export function SuppliesPage() {
         <span className="table-result-count">{stock.isFetching ? 'Обновляем…' : `${number(visibleStock.length)} позиций`}</span>
       </div>
       {deficitCount > 0 && <div className="supplies-deficit-note"><TriangleAlert size={15} /><span>Позиции ниже минимального остатка: <strong>{number(deficitCount)}</strong>. Своевременный заказ предупредит перебои.</span><Button variant="ghost" onClick={() => setDeficitOnly(value => !value)}>{deficitOnly ? 'Показать все' : 'Только дефицит'}</Button></div>}
-      {stock.isPending ? <Loading label="Загружаем остатки" /> : stock.isError ? <ErrorState error={stock.error} retry={() => void stock.refetch()} /> : <DataTable data={visibleStock} columns={stockColumns} emptyTitle={deficitOnly ? 'Дефицита нет' : search ? 'Позиции не найдены' : 'Остатков пока нет'} emptyDescription={deficitOnly ? 'Все остатки соответствуют минимальному уровню.' : search ? 'Попробуйте другое наименование, код или категорию.' : 'Остатки появятся после приёмки первого заказа.'} />}
+      {stock.isPending ? <Loading label="Загружаем остатки" /> : stock.isError ? <ErrorState error={stock.error} retry={() => void stock.refetch()} /> : <DataTable data={visibleStock} columns={stockColumns} emptyTitle={deficitOnly ? 'Дефицита нет' : search ? 'Позиции не найдены' : 'Остатков пока нет'} emptyDescription={deficitOnly ? 'Все остатки соответствуют минимальному уровню.' : search ? 'Попробуйте другое наименование, код или категорию.' : 'Сначала добавьте позицию на склад, затем оформите заказ.'} />}
     </Panel> : <Panel className="supplies-panel">
       <PanelHeading title="Заказы на снабжение" subtitle="Поставщик, статус, срок поставки и сумма заказа" trailing={canManage && <Button onClick={() => setOrdering(true)}><Plus size={16} /> Новый заказ</Button>} />
       <div className="table-toolbar table-toolbar-wrap">
@@ -209,6 +238,24 @@ export function SuppliesPage() {
       </div>
       {orders.isPending ? <Loading label="Загружаем заказы" /> : orders.isError ? <ErrorState error={orders.error} retry={() => void orders.refetch()} /> : <DataTable data={orderItems} columns={orderColumns} emptyTitle="Заказов нет" emptyDescription={canManage ? 'Оформите первый заказ на поставку.' : 'Заказы на поставку ещё не оформлялись.'} />}
     </Panel>}
+    {adding && <MedcoreDialog open title="Добавить позицию" eyebrow="Снабжение" description="Остаток увеличится после приёмки заказа." onClose={() => setAdding(false)}>
+      <form className="supply-form" onSubmit={e => { e.preventDefault(); register.mutate(new FormData(e.currentTarget)); }}>
+        <fieldset disabled={register.isPending}><div className="form-grid">
+          <label className="field">Код<input name="code" required maxLength={60} /></label>
+          <label className="field">Наименование<input name="name" required maxLength={200} /></label>
+          <label className="field">Категория<select name="category"><option value="medicine">Лекарства</option><option value="consumable">Расходники</option></select></label>
+          <label className="field">Единица измерения<input name="unit" required maxLength={30} placeholder="шт." /></label>
+          <label className="field">Минимальный остаток<input name="minimum" type="number" required defaultValue="0" min="0" step="0.01" /></label>
+        </div></fieldset>
+        {register.isError && <p role="alert" className="form-error">{errorMessage(register.error)}</p>}
+        <Button type="submit" disabled={register.isPending}>Добавить</Button>
+      </form>
+    </MedcoreDialog>}
+    {detail && <MedcoreDialog open title={`Заказ №${detail.id}`} eyebrow="Состав заказа" description={detail.supplier} onClose={() => setDetail(null)}>
+      {contents.isPending ? <Loading label="Загружаем позиции" /> : contents.isError ? <ErrorState error={contents.error} retry={() => void contents.refetch()} /> :
+        contents.data.map((line, i) => <p key={i}>{line.name} · {quantity(line.quantity)} {line.unit} × {money(line.price)} = {money(line.quantity * line.price)}</p>)}
+      <strong>Итого {money(detail.total)}</strong>
+    </MedcoreDialog>}
     {ordering && <MedcoreDialog open wide onClose={() => setOrdering(false)} eyebrow="Снабжение / Заказ" title="Новый заказ на снабжение" description="Поставщик, срок поставки и перечень позиций с количеством и ценой">
       <SupplyOrderForm onClose={() => setOrdering(false)} />
     </MedcoreDialog>}

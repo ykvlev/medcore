@@ -28,11 +28,15 @@ public sealed partial class MedcoreStore
 
     // Право чтения списка и карточки госпитализации. Больничные роли (главный врач,
     // заместитель, заведующий) видят только госпитализации своей больницы; администратор,
-    // врач и регистратор сохраняют прежнее правило области/отношения к пациенту.
+    // врач должен участвовать именно в данном случае госпитализации.
     private static string HospitalReadPredicate(UserAccess access) =>
         AccessPolicies.IsHospitalReader(access)
             ? "(o.id = ANY(@hospital_orgs))"
-            : $"(o.id = ANY(@manager_orgs) OR {PatientAccessSql})";
+            : $"""
+              (o.id = ANY(@manager_orgs) OR ({RegistrarPatientSql})
+               OR (EXISTS (SELECT 1 FROM project.medical_cases c WHERE c.id = h.case_id AND ({CareCaseSql}))
+                   AND ({CurrentDoctorPatientSql})))
+              """;
 
     private static string? HospitalText(object? value) => value as string;
 

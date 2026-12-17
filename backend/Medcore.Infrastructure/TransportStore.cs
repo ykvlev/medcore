@@ -72,6 +72,17 @@ public sealed partial class MedcoreStore
 
     // ---------- Чтение ----------
 
+    public async Task<object> TransportDestinationsAsync(UserAccess access, CancellationToken ct)
+    {
+        if (!AccessPolicies.CanCreateTransport(access))
+            throw new ApplicationFault(403, "Нет доступа к оформлению перевозок");
+        var items = await RowsAsync("""
+            SELECT id, name FROM project.medical_organizations
+            WHERE is_active ORDER BY name, id
+            """, new(), ct);
+        return new { items };
+    }
+
     public async Task<PageResult<TransportRow>> TransportsPageAsync(UserAccess access, string? status, int page,
         int pageSize, CancellationToken cancellationToken)
     {

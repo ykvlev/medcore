@@ -8,6 +8,11 @@ public static class SupplyEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)
     {
+        api.MapPost("/supplies", async (SupplyRegistration body, HttpContext context, MedcoreStore store, CancellationToken ct) =>
+            Results.Ok(new { id = await store.RegisterSupplyAsync(Access(context), body, context.TraceIdentifier, ct) }));
+        api.MapGet("/supply-orders/{id:long}/items", async (long id, HttpContext context, MedcoreStore store, CancellationToken ct) =>
+            Results.Ok(await store.OrderItemsAsync(Access(context), id, ct)));
+
         api.MapGet("/supplies", async (HttpContext context, MedcoreStore store, long? organizationId,
             string? search, string? category, CancellationToken ct) =>
             Results.Ok(await store.SupplyItemsAsync(Access(context), organizationId, search, category, false, ct)))

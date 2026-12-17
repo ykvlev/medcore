@@ -15,7 +15,11 @@ import { LabSetup } from './LabSetup';
 import './Laboratories.css';
 
 const PAGE_SIZE = 15;
-const orderStatusNames: Record<string, string> = { pending: 'Ожидает результата', completed: 'Завершён', cancelled: 'Отменён' };
+const orderStatusNames: Record<string, string> = { ordered: 'Заказан', in_progress: 'В работе', pending: 'Ожидает результата', completed: 'Завершён', cancelled: 'Отменён' };
+
+function awaitingResult(status: string) {
+  return ['ordered', 'in_progress', 'pending'].includes(status);
+}
 
 function orderStatusName(status: string) {
   return orderStatusNames[status] || status;
@@ -41,7 +45,7 @@ function OrderDetailDialog({ id, canReport, onClose, onResult }: { id: number; c
     <div className="lab-detail-top"><Badge status={order.status}>{orderStatusName(order.status)}</Badge><span className="lab-detail-number">Заказ № {order.id}</span></div>
     <dl className="lab-facts"><div><dt>Пациент</dt><dd>{order.patientName}</dd></div><div><dt>Исследование</dt><dd>{order.testName}</dd></div><div><dt>Лаборатория</dt><dd>{order.laboratoryName}</dd></div><div><dt>Врач</dt><dd>{order.doctorName || '—'}</dd></div><div><dt>Заказан</dt><dd>{date(order.orderedAt, true)}</dd></div><div><dt>Завершён</dt><dd>{order.completedAt ? date(order.completedAt, true) : '—'}</dd></div></dl>
     <section className="lab-result-section" aria-labelledby="lab-result-title"><h3 id="lab-result-title">Результат</h3>{order.result ? <dl className="lab-facts lab-result-facts"><div><dt>Значение</dt><dd>{order.result.value}{order.result.unit ? ` ${order.result.unit}` : ''}</dd></div><div><dt>Референсный интервал</dt><dd>{order.result.referenceRange || '—'}</dd></div><div><dt>Заключение</dt><dd>{order.result.conclusion || '—'}</dd></div><div><dt>Выполнен</dt><dd>{date(order.result.performedAt, true)}</dd></div></dl> : <p className="lab-empty-line">Результат ещё не введён.</p>}</section>
-    {canReport && order.status === 'pending' && <div className="lab-detail-actions"><Button onClick={() => onResult(order)}><ClipboardCheck size={15} /> Ввести результат</Button></div>}
+    {canReport && awaitingResult(order.status) && <div className="lab-detail-actions"><Button onClick={() => onResult(order)}><ClipboardCheck size={15} /> Ввести результат</Button></div>}
   </>}</MedcoreDialog>;
 }
 
@@ -127,7 +131,7 @@ export function LaboratoriesPage() {
   const status = requested === 'pending' || requested === 'completed' ? requested : 'all';
   const [page, setPage] = useState(1);
   const [detailId, setDetailId] = useState<number | null>(null);
-  const [dialog, setDialog] = useState<{ type: 'order' } | { type: 'result'; order: LabOrderRow } | null>(null);
+  const [dialog, setDialog] = useState<{ type: 'order' } | { type: 'result'; order: LabOrderRow } | null>(() => user?.roles.includes('doctor') && paramsUrl.get('action') === 'order' ? { type: 'order' } : null);
   const canOrder = !!user && hasRole(user.roles, ['doctor']);
   const canReport = !!user && hasRole(user.roles, ['lab_staff']);
   const canViewOrders = !!user && hasRole(user.roles, ['lab_staff', 'organization_admin', 'doctor', 'chief_physician', 'deputy_chief_physician', 'head_of_department']);
@@ -151,7 +155,7 @@ export function LaboratoriesPage() {
     { accessorKey: 'status', header: 'Статус', cell: ({ row }) => <Badge status={row.original.status}>{orderStatusName(row.original.status)}</Badge> },
     { accessorKey: 'orderedAt', header: 'Заказан', cell: ({ row }) => <span className="cell-date">{date(row.original.orderedAt, true)}</span> },
     { accessorKey: 'completedAt', header: 'Завершён', cell: ({ row }) => <span className="cell-date">{row.original.completedAt ? date(row.original.completedAt, true) : '—'}</span> },
-    { id: 'actions', header: '', cell: ({ row }) => <div className="table-actions"><button className="icon-button" type="button" aria-label={`Открыть заказ: ${row.original.testName}`} title="Открыть заказ" onClick={() => setDetailId(row.original.id)}><Eye size={17} /></button>{canReport && row.original.status === 'pending' && <button className="icon-button" type="button" aria-label={`Ввести результат: ${row.original.testName}`} title="Ввести результат" onClick={() => setDialog({ type: 'result', order: row.original })}><ClipboardCheck size={17} /></button>}</div> },
+    { id: 'actions', header: '', cell: ({ row }) => <div className="table-actions"><button className="icon-button" type="button" aria-label={`Открыть заказ: ${row.original.testName}`} title="Открыть заказ" onClick={() => setDetailId(row.original.id)}><Eye size={17} /></button>{canReport && awaitingResult(row.original.status) && <button className="icon-button" type="button" aria-label={`Ввести результат: ${row.original.testName}`} title="Ввести результат" onClick={() => setDialog({ type: 'result', order: row.original })}><ClipboardCheck size={17} /></button>}</div> },
   ], [canReport]);
   function applyStatus(next: 'all' | 'pending' | 'completed') {
     setParamsUrl(next === 'all' ? {} : { status: next });

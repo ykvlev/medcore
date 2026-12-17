@@ -56,6 +56,58 @@ public sealed partial class MedcoreStore
         HospitalTimestampOrNull(row["receivedAt"]), (int)row["itemCount"]!, (decimal)row["total"]!,
         row["note"] as string);
 
+
+    public async Task<object> OrderItemsAsync(UserAccess access, long id, CancellationToken ct)
+    {
+        if (!AccessPolicies.CanReadSupplies(access)) throw new ApplicationFault(403, "Нет доступа к заказам");
+        var org = ResolveSupplyOrganization(null, AccessPolicies.SupplyOrganizationIds(access));
+        var rows = await RowsAsync("""
+            SELECT i.name, i.unit, l.quantity, l.unit_price AS price
+            FROM project.supply_orders o
+            JOIN project.supply_order_items l ON l.order_id=o.id
+            JOIN project.supply_items i ON i.id=l.item_id
+            WHERE o.organization_id=@org AND o.id=@id ORDER BY l.id
+            """, new Dictionary<string, object?> { ["org"]=org, ["id"]=id }, ct);
+        if (rows.Count == 0) throw new ApplicationFault(404, "Позиции заказа не найдены");
+        return rows;
+    }
+
+    public async Task<long> RegisterSupplyAsync(UserAccess access, SupplyRegistration body, string requestId, CancellationToken ct)
+    {
+        if (!AccessPolicies.CanManageSupplyOrders(access)) throw new ApplicationFault(403, "Нет доступа к регистрации позиций");
+        var org = ResolveSupplyOrganization(null, AccessPolicies.SupplyManagerOrganizationIds(access));
+        if (body.Code?.Trim() is not { Length: > 0 and <= 60 } || body.Name?.Trim() is not { Length: > 0 and <= 200 }
+            || body.Unit?.Trim() is not { Length: > 0 and <= 30 } || !SupplyCategories.Contains(body.Category)
+            || body.Minimum is < 0 or > 9999999999.99m || decimal.Round(body.Minimum, 2) != body.Minimum)
+            throw new ApplicationFault(422, "Проверьте код, наименование, единицу измерения и минимальный остаток");
+        await using var connection = await dataSource.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await SetAuditContext(connection, tx, access, requestId, ct);
+        var values = new Dictionary<string, object?> { ["org"]=org, ["code"]=body.Code.Trim(), ["name"]=body.Name.Trim(),
+            ["unit"]=body.Unit.Trim(), ["category"]=body.Category, ["minimum"]=body.Minimum.ToString(CultureInfo.InvariantCulture) };
+        try
+        {
+            var id = await TxScalarAsync(connection, tx, """
+                WITH added AS (
+                    INSERT INTO project.supply_items(code,name,unit,category)
+                    VALUES (@code,@name,@unit,@category) ON CONFLICT (code) DO NOTHING RETURNING id
+                )
+                INSERT INTO project.supply_stock(organization_id,item_id,min_quantity)
+                SELECT @org, id, @minimum::numeric FROM added
+                UNION ALL
+                SELECT @org, id, @minimum::numeric FROM project.supply_items
+                WHERE code=@code AND name=@name AND unit=@unit AND category=@category AND is_active
+                RETURNING item_id
+                """, values, ct);
+            if (id <= 0) throw new ApplicationFault(409, "Код занят другой позицией");
+            await HospitalAuditAsync(connection, tx, access.UserId, "insert", "supply_stock", id, requestId,
+                ["organization_id", "item_id", "min_quantity"], ct);
+            await tx.CommitAsync(ct);
+            return id;
+        }
+        catch (PostgresException e) when (e.SqlState == "23505") { throw new ApplicationFault(409, "Позиция уже есть на складе"); }
+    }
+
     // ---------- Остатки ----------
 
     public async Task<SupplyItemList> SupplyItemsAsync(UserAccess access, long? organizationId, string? search,
