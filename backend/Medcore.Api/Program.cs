@@ -87,7 +87,6 @@ if (string.IsNullOrWhiteSpace(connectionString))
     connectionString = connection.ConnectionString;
 }
 var dataSource = NpgsqlDataSource.Create(connectionString);
-await Medcore.Api.DemoUpgrade.ApplyAsync(dataSource);
 builder.Services.AddSingleton(dataSource);
 builder.Services.AddDbContext<MedcoreDbContext>(options => options.UseNpgsql(dataSource));
 // Источники клиента настраиваются окружением: локально это Vite, при размещении —
@@ -226,8 +225,8 @@ api.MapGet("/laboratories", async (HttpContext context, MedcoreStore store, Canc
     Results.Ok(await store.LaboratoriesAsync(Access(context), ct)));
 api.MapGet("/reports/overview", async (HttpContext context, MedcoreStore store, CancellationToken ct) =>
     Results.Ok(await store.ReportsAsync(Access(context), ct)));
-api.MapGet("/patients", async (HttpContext context, MedcoreStore store, string? search, int? page, int? pageSize, CancellationToken ct) =>
-    Results.Ok(await store.PatientsAsync(Access(context), search, page ?? 1, pageSize ?? 20, ct)));
+api.MapGet("/patients", async (HttpContext context, MedcoreStore store, string? search, int? page, int? pageSize, bool? departmentOnly, CancellationToken ct) =>
+    Results.Ok(await store.PatientsAsync(Access(context), search, page ?? 1, pageSize ?? 20, ct, departmentOnly == true)));
 api.MapGet("/patients/{id:long}", async (long id, HttpContext context, MedcoreStore store, CancellationToken ct) =>
     Results.Ok(await store.PatientAsync(Access(context), id, context.TraceIdentifier, ct)));
 api.MapGet("/patients/{id:long}/cases", async (long id, HttpContext context, MedcoreStore store, CancellationToken ct) =>

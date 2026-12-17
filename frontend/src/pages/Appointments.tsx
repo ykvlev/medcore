@@ -348,13 +348,15 @@ export function AppointmentsPage() {
   const organizationOptions = useMemo(() => payloadItems(organizations.data).filter(item => item.isActive), [organizations.data]);
   const specializationOptions = dictionaries.data?.specializations ?? [];
 
+  const [ownSlots, setOwnSlots] = useState(Boolean(physicianId));
   const slotsQuery = useQuery({
-    queryKey: ['slots', organizationId, specializationId, dateFrom, dateTo, onlyFree],
+    queryKey: ['slots', organizationId, specializationId, dateFrom, dateTo, onlyFree, ownSlots, physicianId],
     queryFn: () => listSlots({
       dateFrom,
       dateTo,
       organizationId: organizationId || undefined,
       specializationId: specializationId || undefined,
+      doctorId: ownSlots && physicianId ? physicianId : undefined,
       onlyFree,
     }),
     enabled: tab === 'slots' && validRange,
@@ -524,6 +526,7 @@ export function AppointmentsPage() {
           <label htmlFor="slot-date-to">По дату</label>
           <input id="slot-date-to" type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} />
         </div>
+        {physicianId && <label className="appointment-toggle"><input type="checkbox" checked={ownSlots} onChange={e=>setOwnSlots(e.target.checked)} />Только мои талоны</label>}
         <label className="appointment-toggle">
           <input type="checkbox" checked={onlyFree} onChange={event => setOnlyFree(event.target.checked)} />
           <span><Filter size={13} /> Только свободные</span>

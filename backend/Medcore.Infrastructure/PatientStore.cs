@@ -45,7 +45,7 @@ public sealed partial class MedcoreStore
         (string)row["status"]!, (int)row["version"]!);
 
     public async Task<PageResult<PatientRow>> PatientsAsync(UserAccess access, string? search, int page,
-        int pageSize, CancellationToken cancellationToken)
+        int pageSize, CancellationToken cancellationToken, bool departmentOnly = false)
     {
         if (page < 1 || pageSize is < 1 or > 100 || search?.Length > 100 || (long)(page - 1) * pageSize > int.MaxValue)
             throw new ApplicationFault(400, "Некорректные параметры поиска или страницы");
@@ -55,9 +55,23 @@ public sealed partial class MedcoreStore
         parameters["search"] = string.IsNullOrWhiteSpace(search) ? null : $"%{search.Trim()}%";
         parameters["limit"] = pageSize;
         parameters["offset"] = (page - 1) * pageSize;
-        const string searchFilter = """
+        var searchFilter = """
              AND (@search IS NULL OR (p.last_name || ' ' || p.first_name || ' ' || coalesce(p.middle_name, '')) ILIKE @search)
             """;
+        if (departmentOnly)
+        {
+            if (AccessPolicies.DepartmentScope(access) is not long department)
+                throw new ApplicationFault(403, "Отделение не назначено");
+            parameters["own_department"] = department;
+            searchFilter += """
+                 AND EXISTS (SELECT 1 FROM project.hospitalizations h
+                    WHERE h.patient_id = p.id AND h.status='active'
+                    AND coalesce((SELECT w.department_id FROM project.bed_occupancies bo
+                        JOIN project.beds b ON b.id=bo.bed_id JOIN project.wards w ON w.id=b.ward_id
+                        WHERE bo.hospitalization_id=h.id ORDER BY bo.started_at DESC,bo.id DESC LIMIT 1),
+                        h.department_id) = @own_department)
+                """;
+        }
         // COUNT и страница — два SELECT, но один round-trip через NpgsqlBatch.
         var batch = await BatchRowsAsync([
             $"SELECT count(*)::bigint AS total FROM project.patients p WHERE ({PatientAccessSql}){searchFilter}",
