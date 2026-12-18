@@ -38,7 +38,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
       window.dispatchEvent(new Event('medcore:session-expired'));
     }
     if (response.status === 403 && !problem.detail) problem.detail = 'Ваша роль не даёт доступа к этим сведениям.';
-    if (response.status === 409 && !problem.detail) problem.detail = 'Запись уже изменена. Обновите данные и повторите действие.';
+    if (response.status === 409 && !problem.detail && !problem.title) problem.detail = 'Запись уже изменена. Обновите данные и повторите действие.';
     throw new ApiError(response.status, problem);
   }
   if (response.status === 204) return undefined as T;

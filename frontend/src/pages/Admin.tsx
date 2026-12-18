@@ -106,7 +106,9 @@ function RoleScopeEditor({ roleOptions, drafts, organizations, laboratories, onT
   </>;
 }
 
-function CreateUserForm({ onClose }: { onClose: () => void }) {
+interface Registration { id: number; fullName: string; email: string; login: string; createdAt: string }
+
+function CreateUserForm({ request, onClose }: { request?: Registration; onClose: () => void }) {
   const client = useQueryClient();
   const toast = useToast();
   const [login, setLogin] = useState('');
@@ -121,15 +123,17 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
   const organizationItems = payloadItems(organizations.data);
   const laboratoryItems = payloadItems(laboratories.data);
   const mutation = useMutation({
-    mutationFn: () => api<{ id: number }>('/admin/users', {
+    mutationFn: () => api<{ id: number }>(request ? `/admin/registrations/${request.id}/approve` : '/admin/users', {
       method: 'POST',
       body: JSON.stringify({
-        login: login.trim(), password, employeeId: employeeId ? Number(employeeId) : null,
+        ...(request ? {} : { login: login.trim(), password }), employeeId: employeeId ? Number(employeeId) : null,
         roles: roleAssignmentPayload(drafts),
       }),
     }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['admin', 'users'] });
+      if (request) void client.invalidateQueries({ queryKey: ['admin', 'registrations'] });
+      void client.invalidateQueries({ queryKey: ['admin', 'audit'] });
       toast('Учётная запись создана');
       onClose();
     },
@@ -147,8 +151,8 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
   function submit() {
     setValidation(null);
     mutation.reset();
-    if (login.trim().length < 3) return setValidation('Логин должен содержать не менее 3 символов.');
-    if (password.length < 8) return setValidation('Пароль должен содержать не менее 8 символов.');
+    if (!request && login.trim().length < 3) return setValidation('Логин должен содержать не менее 3 символов.');
+    if (!request && password.length < 8) return setValidation('Пароль должен содержать не менее 8 символов.');
     if (employeeId && (!Number.isInteger(Number(employeeId)) || Number(employeeId) < 1)) return setValidation('Идентификатор сотрудника должен быть положительным целым числом.');
     if (!drafts.length) return setValidation('Назначьте хотя бы одну роль.');
     if (drafts.some(d => organizationRoles.includes(d.role) && !d.organizationId)) return setValidation('Выберите учреждение для каждой роли.');
@@ -159,8 +163,13 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
   return <form className="admin-form" onSubmit={event => { event.preventDefault(); submit(); }} noValidate>
     <fieldset disabled={mutation.isPending}>
       <div className="form-grid">
+        {request ? <div className="field field-wide registration-details">
+          <strong>{request.fullName}</strong>
+          <span>{request.email} · {request.login}</span>
+          <p>Сверьте личность и контактные данные с кадровым реестром перед выдачей доступа.</p>
+        </div> : <>
         <div className="field"><label htmlFor="admin-login">Логин <span>*</span></label><input id="admin-login" value={login} onChange={event => setLogin(event.target.value)} autoComplete="off" /></div>
-        <div className="field"><label htmlFor="admin-password">Пароль <span>*</span></label><input id="admin-password" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" /></div>
+        <div className="field"><label htmlFor="admin-password">Пароль <span>*</span></label><input id="admin-password" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" /></div></>}
         <div className="field field-wide"><label htmlFor="admin-employee">Идентификатор сотрудника</label><input id="admin-employee" type="number" min={1} value={employeeId} onChange={event => setEmployeeId(event.target.value)} autoComplete="off" /><span className="field-hint">Необязательно: связывает учётную запись с карточкой сотрудника.</span></div>
       </div>
       <div className="form-section-label form-section-next"><ShieldCheck size={15} /> Роли и область доступа</div>
@@ -169,7 +178,7 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
     </fieldset>
     {validation && <div className="form-error" role="alert">{validation}</div>}
     {mutation.isError && <div className="form-error" role="alert">Не удалось создать пользователя: {errorMessage(mutation.error)}</div>}
-    <div className="dialog-actions"><span className="form-required">Пароль не отображается в списке пользователей</span><Button variant="secondary" type="button" disabled={mutation.isPending} onClick={onClose}>Отмена</Button><Button type="submit" disabled={mutation.isPending}><Submitting busy={mutation.isPending}>Создать пользователя</Submitting></Button></div>
+    <div className="dialog-actions"><span className="form-required">Пароль не отображается в списке пользователей</span><Button variant="secondary" type="button" disabled={mutation.isPending} onClick={onClose}>Отмена</Button><Button type="submit" disabled={mutation.isPending}><Submitting busy={mutation.isPending}>{request ? 'Одобрить заявку' : 'Создать пользователя'}</Submitting></Button></div>
   </form>;
 }
 
@@ -232,8 +241,60 @@ function EditUserForm({ user, onClose }: { user: AdminUser; onClose: () => void 
   </form>;
 }
 
+function RegistrationQueue() {
+  const client = useQueryClient();
+  const toast = useToast();
+  const [approving, setApproving] = useState<Registration | null>(null);
+  const [rejecting, setRejecting] = useState<Registration | null>(null);
+  const requests = useQuery({
+    queryKey: ['admin', 'registrations'],
+    queryFn: () => api<Registration[]>('/admin/registrations'),
+    staleTime: 0,
+  });
+  const reject = useMutation({
+    mutationFn: (id: number) => api<void>(`/admin/registrations/${id}/reject`, { method: 'POST' }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['admin', 'registrations'] });
+      void client.invalidateQueries({ queryKey: ['admin', 'audit'] });
+      setRejecting(null);
+      toast('Заявка отклонена');
+    },
+  });
+  return <>
+    <Panel className="admin-panel">
+      <div className="table-toolbar">
+        <span>Заявки на регистрацию</span>
+        <Button variant="ghost" disabled={requests.isFetching} onClick={() => void requests.refetch()}>Обновить</Button>
+      </div>
+      {requests.isPending ? <Loading label="Загружаем заявки" /> :
+        requests.isError ? <ErrorState error={requests.error} retry={() => void requests.refetch()} /> :
+        <DataTable data={requests.data} columns={[
+          { accessorKey: 'createdAt', header: 'Получена', cell: ({ row }) => date(row.original.createdAt, true) },
+          { accessorKey: 'fullName', header: 'ФИО' },
+          { accessorKey: 'email', header: 'Электронная почта' },
+          { accessorKey: 'login', header: 'Логин' },
+          { id: 'actions', header: '', cell: ({ row }) => <div className="table-actions">
+            <Button variant="secondary" onClick={() => setApproving(row.original)}>Рассмотреть</Button>
+            <Button variant="ghost" onClick={() => { reject.reset(); setRejecting(row.original); }}>Отклонить</Button>
+          </div> },
+        ]} emptyTitle="Нет заявок на рассмотрении" />}
+    </Panel>
+    {approving && <MedcoreDialog open wide title="Заявка на регистрацию" onClose={() => setApproving(null)}>
+      <CreateUserForm request={approving} onClose={() => setApproving(null)} />
+    </MedcoreDialog>}
+    {rejecting && <MedcoreDialog open title="Отклонить заявку?" busy={reject.isPending} onClose={() => setRejecting(null)}>
+      <p className="registration-details">{rejecting.fullName} · {rejecting.login} · {rejecting.email}</p>
+      {reject.isError && <div role="alert" className="form-error">{errorMessage(reject.error)}</div>}
+      <div className="dialog-actions">
+        <Button variant="secondary" disabled={reject.isPending} onClick={() => setRejecting(null)}>Отмена</Button>
+        <Button disabled={reject.isPending} onClick={() => reject.mutate(rejecting.id)}>Отклонить заявку</Button>
+      </div>
+    </MedcoreDialog>}
+  </>;
+}
+
 export function AdminPage() {
-  const [tab, setTab] = useState<'users' | 'audit'>(() => new URLSearchParams(window.location.search).get('action') === 'audit' ? 'audit' : 'users');
+  const [tab, setTab] = useState<'users' | 'audit' | 'registrations'>(() => new URLSearchParams(window.location.search).get('action') === 'audit' ? 'audit' : 'users');
   const [creating, setCreating] = useState(() => new URLSearchParams(window.location.search).get('action') === 'create');
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
   const [toggleUser, setToggleUser] = useState<AdminUser | null>(null);
@@ -307,8 +368,10 @@ export function AdminPage() {
   return <>
     <PageHeading eyebrow="Администрирование / Доступ" title="Пользователи и аудит" description="Учётные записи, роли, область доступа и журнал действий" action={tab === 'users' && <Button onClick={() => setCreating(true)}><UserPlus size={17} /> Создать пользователя</Button>} />
     <SpecialtyConditions />
-    <div className="segmented-control admin-tabs" role="group" aria-label="Раздел администрирования"><button type="button" aria-pressed={tab === 'users'} className={tab === 'users' ? 'selected' : ''} onClick={() => setTab('users')}><Users size={16} /> Пользователи</button><button type="button" aria-pressed={tab === 'audit'} className={tab === 'audit' ? 'selected' : ''} onClick={() => setTab('audit')}><ScrollText size={16} /> Журнал аудита</button></div>
-    {tab === 'users' ? <Panel className="admin-panel">{usersQuery.isPending ? <Loading label="Загружаем пользователей" /> : usersQuery.isError ? <ErrorState error={usersQuery.error} retry={() => void usersQuery.refetch()} /> : <><div className="table-toolbar"><span className="admin-panel-title">Учётные записи: {number(users.length)}</span><span className="table-result-count">Пароли не отображаются</span></div><DataTable data={users} columns={userColumns} emptyTitle="Пользователей нет" emptyDescription="Создайте первую учётную запись." /></>}</Panel> : <Panel className="admin-panel"><form className="audit-filters" onSubmit={event => { event.preventDefault(); applyAuditFilters(); }}><div className="field"><label htmlFor="audit-from">С даты</label><input id="audit-from" type="date" value={from} onChange={event => setFrom(event.target.value)} /></div><div className="field"><label htmlFor="audit-to">По дату</label><input id="audit-to" type="date" value={to} onChange={event => setTo(event.target.value)} /></div><div className="field"><label htmlFor="audit-action">Действие</label><input id="audit-action" value={actionInput} onChange={event => setActionInput(event.target.value)} placeholder="Код действия" autoComplete="off" /></div><div className="audit-filter-actions"><Button type="submit" variant="secondary"><ScrollText size={15} /> Применить</Button><Button type="button" variant="ghost" onClick={resetAuditFilters}>Сбросить</Button></div></form>{filterError && <div className="form-error audit-filter-error" role="alert">{filterError}</div>}{auditQuery.isPending ? <Loading label="Загружаем журнал аудита" /> : auditQuery.isError ? <ErrorState error={auditQuery.error} retry={() => void auditQuery.refetch()} /> : <><div className="table-toolbar"><span className="admin-panel-title">События: {number(auditTotal)}</span><span className="table-result-count">{applied.from || applied.to ? 'Период применён' : 'Весь доступный период'}</span></div><DataTable data={auditItems} columns={auditColumns} emptyTitle="Событий не найдено" emptyDescription="Измените период или код действия." />{auditPages > 1 && <div className="table-pagination"><span>{auditTotal ? `${number((auditPage - 1) * PAGE_SIZE + 1)}–${number(Math.min(auditPage * PAGE_SIZE, auditTotal))} из ${number(auditTotal)}` : 'Нет записей'}</span><div><Button variant="ghost" aria-label="Предыдущая страница" disabled={auditPage <= 1 || auditQuery.isFetching} onClick={() => setAuditPage(previous => previous - 1)}><ChevronLeft size={17} /></Button><span className="page-number">{auditPage} / {auditPages}</span><Button variant="ghost" aria-label="Следующая страница" disabled={auditPage >= auditPages || auditQuery.isFetching} onClick={() => setAuditPage(previous => previous + 1)}><ChevronRight size={17} /></Button></div></div>}</>}</Panel>}
+    <div className="segmented-control admin-tabs" role="group" aria-label="Раздел администрирования"><button type="button" aria-pressed={tab === 'users'} className={tab === 'users' ? 'selected' : ''} onClick={() => setTab('users')}><Users size={16} /> Пользователи</button>
+      <button type="button" aria-pressed={tab === 'registrations'} className={tab === 'registrations' ? 'selected' : ''} onClick={() => setTab('registrations')}><UserPlus size={16} /> Заявки</button>
+      <button type="button" aria-pressed={tab === 'audit'} className={tab === 'audit' ? 'selected' : ''} onClick={() => setTab('audit')}><ScrollText size={16} /> Журнал аудита</button></div>
+    {tab === 'registrations' ? <RegistrationQueue /> : tab === 'users' ? <Panel className="admin-panel">{usersQuery.isPending ? <Loading label="Загружаем пользователей" /> : usersQuery.isError ? <ErrorState error={usersQuery.error} retry={() => void usersQuery.refetch()} /> : <><div className="table-toolbar"><span className="admin-panel-title">Учётные записи: {number(users.length)}</span><span className="table-result-count">Пароли не отображаются</span></div><DataTable data={users} columns={userColumns} emptyTitle="Пользователей нет" emptyDescription="Создайте первую учётную запись." /></>}</Panel> : <Panel className="admin-panel"><form className="audit-filters" onSubmit={event => { event.preventDefault(); applyAuditFilters(); }}><div className="field"><label htmlFor="audit-from">С даты</label><input id="audit-from" type="date" value={from} onChange={event => setFrom(event.target.value)} /></div><div className="field"><label htmlFor="audit-to">По дату</label><input id="audit-to" type="date" value={to} onChange={event => setTo(event.target.value)} /></div><div className="field"><label htmlFor="audit-action">Действие</label><input id="audit-action" value={actionInput} onChange={event => setActionInput(event.target.value)} placeholder="Код действия" autoComplete="off" /></div><div className="audit-filter-actions"><Button type="submit" variant="secondary"><ScrollText size={15} /> Применить</Button><Button type="button" variant="ghost" onClick={resetAuditFilters}>Сбросить</Button></div></form>{filterError && <div className="form-error audit-filter-error" role="alert">{filterError}</div>}{auditQuery.isPending ? <Loading label="Загружаем журнал аудита" /> : auditQuery.isError ? <ErrorState error={auditQuery.error} retry={() => void auditQuery.refetch()} /> : <><div className="table-toolbar"><span className="admin-panel-title">События: {number(auditTotal)}</span><span className="table-result-count">{applied.from || applied.to ? 'Период применён' : 'Весь доступный период'}</span></div><DataTable data={auditItems} columns={auditColumns} emptyTitle="Событий не найдено" emptyDescription="Измените период или код действия." />{auditPages > 1 && <div className="table-pagination"><span>{auditTotal ? `${number((auditPage - 1) * PAGE_SIZE + 1)}–${number(Math.min(auditPage * PAGE_SIZE, auditTotal))} из ${number(auditTotal)}` : 'Нет записей'}</span><div><Button variant="ghost" aria-label="Предыдущая страница" disabled={auditPage <= 1 || auditQuery.isFetching} onClick={() => setAuditPage(previous => previous - 1)}><ChevronLeft size={17} /></Button><span className="page-number">{auditPage} / {auditPages}</span><Button variant="ghost" aria-label="Следующая страница" disabled={auditPage >= auditPages || auditQuery.isFetching} onClick={() => setAuditPage(previous => previous + 1)}><ChevronRight size={17} /></Button></div></div>}</>}</Panel>}
     {creating && <MedcoreDialog open wide onClose={() => setCreating(false)} eyebrow="Администрирование / Учётные записи" title="Новый пользователь" description="Логин, пароль, роли и область доступа"><CreateUserForm onClose={() => setCreating(false)} /></MedcoreDialog>}
     {editingUser && <MedcoreDialog open wide onClose={() => setEditingUser(null)} eyebrow="Администрирование / Доступ" title="Роли и область доступа" description={editingUser.login}><EditUserForm user={editingUser} onClose={() => setEditingUser(null)} /></MedcoreDialog>}
     {toggleUser && <MedcoreDialog open onClose={() => { toggleMutation.reset(); setToggleUser(null); }} eyebrow="Администрирование / Доступ" title={toggleUser.isActive ? 'Отключить учётную запись' : 'Включить учётную запись'} description={toggleUser.login} busy={toggleMutation.isPending}>{toggleMutation.isError && <div className="form-error" role="alert">{errorMessage(toggleMutation.error)}</div>}<p className="admin-confirm-text">{toggleUser.isActive ? 'Пользователь потеряет доступ к системе. Текущие роли и область доступа сохранятся.' : 'Пользователь снова сможет войти в систему с назначенными ролями.'}</p><div className="dialog-actions"><Button variant="secondary" type="button" disabled={toggleMutation.isPending} onClick={() => { toggleMutation.reset(); setToggleUser(null); }}>Отмена</Button><Button type="button" disabled={toggleMutation.isPending} onClick={() => toggleMutation.mutate(toggleUser)}><Submitting busy={toggleMutation.isPending}>{toggleUser.isActive ? 'Отключить' : 'Включить'}</Submitting></Button></div></MedcoreDialog>}

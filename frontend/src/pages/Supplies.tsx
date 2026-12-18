@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Boxes, ClipboardList, Package, Plus, Search, TriangleAlert, X } from 'lucide-react';
+import { Boxes, ClipboardList, Package, Pencil, Plus, Search, Trash2, TriangleAlert, X } from 'lucide-react';
 import { api, listSuppliers, createSupplyOrder, errorMessage, listDeficitSupplies, listSupplies, listSupplyOrders, receiveSupplyOrder } from '../api';
 import { useAuth } from '../auth';
 import { date, hasRole, number } from '../format';
@@ -128,6 +128,39 @@ function SupplyOrderForm({ onClose }: { onClose: () => void }) {
   </form>;
 }
 
+function StockDialog({ item, remove, onClose }: { item: SupplyRow; remove: boolean; onClose: () => void }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const change = useMutation({
+    mutationFn: (minimum: number) => api<void>(`/supplies/${item.id}`, remove
+      ? { method: 'DELETE' }
+      : { method: 'PUT', body: JSON.stringify({ minimum }) }),
+    onSuccess: () => {
+      toast(remove ? 'Позиция удалена со склада' : 'Минимальный остаток изменён');
+      onClose();
+    },
+    onSettled: () => { void client.invalidateQueries({ queryKey: ['supplies'] }); },
+  });
+  return <MedcoreDialog open title={remove ? 'Удалить позицию со склада?' : 'Изменить минимальный остаток'}
+    eyebrow={item.organizationName ?? 'Снабжение'} description={`${item.name} · ${item.code}`}
+    busy={change.isPending} onClose={onClose}>
+    <form className="supply-form" onSubmit={event => {
+      event.preventDefault();
+      change.mutate(Number(new FormData(event.currentTarget).get('minimum')));
+    }}>
+      {remove ? <p>Удалится только запись этого склада. Позицию с заказами удалить нельзя.</p>
+        : <label className="field">Минимальный остаток, {item.unit}
+          <input name="minimum" type="number" required autoFocus defaultValue={item.minQuantity} min="0" max="9999999999.99" step="0.01" />
+        </label>}
+      {change.isError && <p role="alert" className="form-error">{errorMessage(change.error)}</p>}
+      <div className="dialog-actions">
+        <Button type="button" variant="secondary" disabled={change.isPending} onClick={onClose}>Отмена</Button>
+        <Button type="submit" disabled={change.isPending}><Submitting busy={change.isPending}>{remove ? 'Удалить' : 'Сохранить'}</Submitting></Button>
+      </div>
+    </form>
+  </MedcoreDialog>;
+}
+
 export function SuppliesPage() {
   const { user } = useAuth();
   const client = useQueryClient();
@@ -138,6 +171,7 @@ export function SuppliesPage() {
   const [category, setCategory] = useState<'all' | 'medicine' | 'consumable'>('all');
   const [deficitOnly, setDeficitOnly] = useState(false);
   const [orderStatus, setOrderStatus] = useState<'all' | 'ordered' | 'received' | 'cancelled'>('all');
+  const [stockAction, setStockAction] = useState<{ item: SupplyRow; remove: boolean } | null>(null);
   const [adding, setAdding] = useState(false);
   const [detail, setDetail] = useState<SupplyOrderRow | null>(null);
   const contents = useQuery({
@@ -189,16 +223,29 @@ export function SuppliesPage() {
     const all = orders.data ?? [];
     return orderStatus === 'all' ? all : all.filter(item => item.status === orderStatus);
   }, [orders.data, orderStatus]);
-  const stockColumns = useMemo<ColumnDef<SupplyRow>[]>(() => [
-    { accessorKey: 'name', header: 'Наименование', cell: ({ row }) => <div className="name-with-meta"><strong>{row.original.name}</strong><span>{row.original.code || 'Без кода'}</span></div> },
-    { accessorKey: 'category', header: 'Категория', cell: ({ row }) => <span className="cell-wrap">{categoryLabel(row.original.category)}</span> },
-    { accessorKey: 'unit', header: 'Единица', cell: ({ row }) => <span className="cell-date">{row.original.unit}</span> },
-    { id: 'quantity', header: 'Остаток', cell: ({ row }) => <span className={row.original.deficit > 0 ? 'stock-quantity stock-low' : 'stock-quantity'}>{quantity(row.original.quantity)}</span> },
-    { id: 'minQuantity', header: 'Минимум', cell: ({ row }) => <span className="stock-quantity">{quantity(row.original.minQuantity)}</span> },
-    { id: 'deficit', header: 'Дефицит', cell: ({ row }) => row.original.deficit > 0
-      ? <span className="stock-deficit"><TriangleAlert size={13} /> {quantity(row.original.deficit)} {row.original.unit}</span>
-      : <span className="muted">—</span> },
-  ], []);
+  const stockColumns = useMemo<ColumnDef<SupplyRow>[]>(() => {
+    const columns: ColumnDef<SupplyRow>[] = [
+      { accessorKey: 'name', header: 'Наименование', cell: ({ row }) => <div className="name-with-meta"><strong>{row.original.name}</strong><span>{row.original.code || 'Без кода'}</span></div> },
+      { accessorKey: 'category', header: 'Категория', cell: ({ row }) => <span className="cell-wrap">{categoryLabel(row.original.category)}</span> },
+      { accessorKey: 'unit', header: 'Единица', cell: ({ row }) => <span className="cell-date">{row.original.unit}</span> },
+      { id: 'quantity', header: 'Остаток', cell: ({ row }) => <span className={row.original.deficit > 0 ? 'stock-quantity stock-low' : 'stock-quantity'}>{quantity(row.original.quantity)}</span> },
+      { id: 'minQuantity', header: 'Минимум', cell: ({ row }) => <span className="stock-quantity">{quantity(row.original.minQuantity)}</span> },
+      { id: 'deficit', header: 'Дефицит', cell: ({ row }) => row.original.deficit > 0
+        ? <span className="stock-deficit"><TriangleAlert size={13} /> {quantity(row.original.deficit)} {row.original.unit}</span>
+        : <span className="muted">—</span> },
+    ];
+    if (canManage) columns.push({
+      id: 'stockActions', header: 'Действия',
+      cell: ({ row: { original: item } }) => <div className="stock-actions">
+        <button className="icon-button" type="button" title="Изменить минимальный остаток"
+          aria-label={`Изменить минимум для ${item.name}`} onClick={() => setStockAction({ item, remove: false })}><Pencil size={15} /></button>
+        <button className="icon-button" type="button" disabled={item.quantity !== 0}
+          title={item.quantity ? 'Удаление доступно при нулевом остатке' : 'Удалить со склада'}
+          aria-label={`Удалить со склада ${item.name}`} onClick={() => setStockAction({ item, remove: true })}><Trash2 size={15} /></button>
+      </div>,
+    });
+    return columns;
+  }, [canManage]);
   const orderColumns = useMemo<ColumnDef<SupplyOrderRow>[]>(() => [
     { accessorKey: 'supplier', header: 'Поставщик', cell: ({ row }) => <div className="name-with-meta"><strong>{row.original.supplier}</strong><span>Заказ № {row.original.id}</span></div> },
     { accessorKey: 'status', header: 'Статус', cell: ({ row }) => <Badge status={row.original.status}>{orderStatusLabel(row.original.status)}</Badge> },
@@ -226,7 +273,7 @@ export function SuppliesPage() {
         </div>
         <span className="table-result-count">{stock.isFetching ? 'Обновляем…' : `${number(visibleStock.length)} позиций`}</span>
       </div>
-      {deficitCount > 0 && <div className="supplies-deficit-note"><TriangleAlert size={15} /><span>Позиции ниже минимального остатка: <strong>{number(deficitCount)}</strong>. Своевременный заказ предупредит перебои.</span><Button variant="ghost" onClick={() => setDeficitOnly(value => !value)}>{deficitOnly ? 'Показать все' : 'Только дефицит'}</Button></div>}
+      {(deficitCount > 0 || deficitOnly) && <div className="supplies-deficit-note"><TriangleAlert size={15} /><span>Позиции ниже минимального остатка: <strong>{number(deficitCount)}</strong>. Своевременный заказ предупредит перебои.</span><Button variant="ghost" onClick={() => setDeficitOnly(value => !value)}>{deficitOnly ? 'Показать все' : 'Только дефицит'}</Button></div>}
       {stock.isPending ? <Loading label="Загружаем остатки" /> : stock.isError ? <ErrorState error={stock.error} retry={() => void stock.refetch()} /> : <DataTable data={visibleStock} columns={stockColumns} emptyTitle={deficitOnly ? 'Дефицита нет' : search ? 'Позиции не найдены' : 'Остатков пока нет'} emptyDescription={deficitOnly ? 'Все остатки соответствуют минимальному уровню.' : search ? 'Попробуйте другое наименование, код или категорию.' : 'Сначала добавьте позицию на склад, затем оформите заказ.'} />}
     </Panel> : <Panel className="supplies-panel">
       <PanelHeading title="Заказы на снабжение" subtitle="Поставщик, статус, срок поставки и сумма заказа" trailing={canManage && <Button onClick={() => setOrdering(true)}><Plus size={16} /> Новый заказ</Button>} />
@@ -238,14 +285,15 @@ export function SuppliesPage() {
       </div>
       {orders.isPending ? <Loading label="Загружаем заказы" /> : orders.isError ? <ErrorState error={orders.error} retry={() => void orders.refetch()} /> : <DataTable data={orderItems} columns={orderColumns} emptyTitle="Заказов нет" emptyDescription={canManage ? 'Оформите первый заказ на поставку.' : 'Заказы на поставку ещё не оформлялись.'} />}
     </Panel>}
-    {adding && <MedcoreDialog open title="Добавить позицию" eyebrow="Снабжение" description="Остаток увеличится после приёмки заказа." onClose={() => setAdding(false)}>
+    {canManage && stockAction && <StockDialog {...stockAction} onClose={() => setStockAction(null)} />}
+    {adding && <MedcoreDialog open busy={register.isPending} title="Добавить позицию" eyebrow="Снабжение" description="Остаток увеличится после приёмки заказа." onClose={() => setAdding(false)}>
       <form className="supply-form" onSubmit={e => { e.preventDefault(); register.mutate(new FormData(e.currentTarget)); }}>
         <fieldset disabled={register.isPending}><div className="form-grid">
           <label className="field">Код<input name="code" required maxLength={60} /></label>
           <label className="field">Наименование<input name="name" required maxLength={200} /></label>
           <label className="field">Категория<select name="category"><option value="medicine">Лекарства</option><option value="consumable">Расходники</option></select></label>
           <label className="field">Единица измерения<input name="unit" required maxLength={30} placeholder="шт." /></label>
-          <label className="field">Минимальный остаток<input name="minimum" type="number" required defaultValue="0" min="0" step="0.01" /></label>
+          <label className="field">Минимальный остаток<input name="minimum" type="number" required defaultValue="0" min="0" max="9999999999.99" step="0.01" /></label>
         </div></fieldset>
         {register.isError && <p role="alert" className="form-error">{errorMessage(register.error)}</p>}
         <Button type="submit" disabled={register.isPending}>Добавить</Button>
