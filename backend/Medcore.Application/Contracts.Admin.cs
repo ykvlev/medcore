@@ -30,3 +30,8 @@ public sealed record AdminRole(string Code, string Name);
 
 public sealed record AuditEntry(long Id, DateTimeOffset OccurredAt, string? ActorLogin, string Action,
     string EntityType, long? EntityId, string Outcome);
+
+public sealed record RegistrationRequest(string FullName, string Email, string Login,
+    string Password, string ConfirmPassword);
+
+public sealed record ApproveRegistrationRequest(long? EmployeeId, IReadOnlyList<AdminRoleAssignment> Roles);

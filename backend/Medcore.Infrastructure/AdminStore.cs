@@ -111,6 +111,17 @@ public sealed partial class MedcoreStore
         await ValidateScopeTargetsAsync(roles, cancellationToken);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        var hash = AdminPasswords.HashPassword(new UserEntity(), request.Password);
+        var id = await InsertAccountAsync(connection, transaction, access, login, hash, request.EmployeeId,
+            roles, requestId, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return id;
+    }
+
+    private static async Task<long> InsertAccountAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        UserAccess access, string login, string passwordHash, long? employeeId, List<NormalizedRole> roles,
+        string requestId, CancellationToken cancellationToken)
+    {
         long id;
         try
         {
@@ -119,8 +130,8 @@ public sealed partial class MedcoreStore
                 VALUES (@login, @hash, @employee) RETURNING id
                 """, connection, transaction);
             insert.Parameters.AddWithValue("login", NpgsqlDbType.Text, login);
-            insert.Parameters.AddWithValue("hash", NpgsqlDbType.Text, AdminPasswords.HashPassword(new UserEntity(), request.Password));
-            insert.Parameters.AddWithValue("employee", NpgsqlDbType.Bigint, (object?)request.EmployeeId ?? DBNull.Value);
+            insert.Parameters.AddWithValue("hash", NpgsqlDbType.Text, passwordHash);
+            insert.Parameters.AddWithValue("employee", NpgsqlDbType.Bigint, (object?)employeeId ?? DBNull.Value);
             id = Convert.ToInt64(await insert.ExecuteScalarAsync(cancellationToken));
         }
         catch (PostgresException error) when (error.SqlState == "23505")
@@ -131,7 +142,6 @@ public sealed partial class MedcoreStore
         }
         await InsertUserRolesAsync(connection, transaction, id, roles, cancellationToken);
         await InsertUserAuditAsync(connection, transaction, access.UserId, "insert", id, null, requestId, cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
         return id;
     }
 
@@ -239,6 +249,7 @@ public sealed partial class MedcoreStore
         var result = new List<NormalizedRole>(roles.Count);
         foreach (var assignment in roles)
         {
+            if (assignment is null) throw new ApplicationFault(400, "Укажите роль");
             var code = (assignment.Role ?? "").Trim().ToLowerInvariant();
             if (!AssignableRoles.Contains(code, StringComparer.Ordinal))
                 throw new ApplicationFault(400, "Неизвестная роль: " + (assignment.Role ?? ""));

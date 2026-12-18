@@ -26,3 +26,5 @@ public sealed record SupplyOrderItemRequest(
     decimal UnitPrice);
 
 public sealed record SupplyRegistration(string Code, string Name, string Unit, string Category, decimal Minimum);
+
+public sealed record SupplyMinimum(decimal? Minimum);

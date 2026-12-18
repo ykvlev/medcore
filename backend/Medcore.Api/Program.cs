@@ -88,6 +88,7 @@ if (string.IsNullOrWhiteSpace(connectionString))
     connectionString = connection.ConnectionString;
 }
 var dataSource = NpgsqlDataSource.Create(connectionString);
+await RegistrationUpgrade.ApplyAsync(dataSource);
 builder.Services.AddSingleton(dataSource);
 builder.Services.AddDbContext<MedcoreDbContext>(options => options.UseNpgsql(dataSource));
 // Источники клиента настраиваются окружением: локально это Vite, при размещении —
@@ -126,10 +127,16 @@ builder.Services.AddRateLimiter(options =>
         {
             PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true
         }));
+    options.AddPolicy("registration", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true
+        }));
     options.OnRejected = async (context, cancellationToken) =>
     {
         context.HttpContext.Response.Headers.RetryAfter = "60";
-        await Results.Problem(statusCode: 429, title: "Слишком много попыток входа. Повторите через минуту.")
+        await Results.Problem(statusCode: 429, title: "Слишком много попыток. Повторите через минуту.")
             .ExecuteAsync(context.HttpContext);
     };
 });
@@ -192,6 +199,12 @@ app.UseAuthorization();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapOpenApi();
 app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "MEDCORE API"));
+
+app.MapPost("/api/auth/register", async (RegistrationRequest request, MedcoreStore store, CancellationToken ct) =>
+{
+    await store.RequestRegistrationAsync(request, ct);
+    return Results.NoContent();
+}).RequireRateLimiting("registration").AllowAnonymous().WithSummary("Подать заявку на регистрацию");
 
 app.MapPost("/api/auth/login", async (LoginRequest request, HttpContext context, MedcoreStore store, CancellationToken ct) =>
 {

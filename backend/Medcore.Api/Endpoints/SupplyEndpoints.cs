@@ -10,6 +10,17 @@ public static class SupplyEndpoints
     {
         api.MapPost("/supplies", async (SupplyRegistration body, HttpContext context, MedcoreStore store, CancellationToken ct) =>
             Results.Ok(new { id = await store.RegisterSupplyAsync(Access(context), body, context.TraceIdentifier, ct) }));
+        api.MapPut("/supplies/{id:long}", async (long id, SupplyMinimum body, HttpContext context, MedcoreStore store, CancellationToken ct) =>
+        {
+            if (body.Minimum is null) throw new ApplicationFault(422, "Укажите минимальный остаток");
+            await store.ChangeStockAsync(Access(context), id, body.Minimum, context.TraceIdentifier, ct);
+            return Results.NoContent();
+        });
+        api.MapDelete("/supplies/{id:long}", async (long id, HttpContext context, MedcoreStore store, CancellationToken ct) =>
+        {
+            await store.ChangeStockAsync(Access(context), id, null, context.TraceIdentifier, ct);
+            return Results.NoContent();
+        });
         api.MapGet("/supply-orders/{id:long}/items", async (long id, HttpContext context, MedcoreStore store, CancellationToken ct) =>
             Results.Ok(await store.OrderItemsAsync(Access(context), id, ct)));
 

@@ -9,6 +9,20 @@ public static class AdminEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)
     {
+        api.MapGet("/admin/registrations", async (HttpContext context, MedcoreStore store, CancellationToken ct) =>
+            Results.Ok(await store.PendingRegistrationsAsync(Access(context), ct)));
+        api.MapPost("/admin/registrations/{id:long}/approve", async (long id, ApproveRegistrationRequest request,
+            HttpContext context, MedcoreStore store, CancellationToken ct) =>
+        {
+            var userId = await store.ApproveRegistrationAsync(Access(context), id, request, context.TraceIdentifier, ct);
+            return Results.Created($"/api/admin/users/{userId}", new { id = userId });
+        });
+        api.MapPost("/admin/registrations/{id:long}/reject", async (long id, HttpContext context,
+            MedcoreStore store, CancellationToken ct) =>
+        {
+            await store.RejectRegistrationAsync(Access(context), id, context.TraceIdentifier, ct);
+            return Results.NoContent();
+        });
         api.MapGet("/admin/laboratories", async (HttpContext context, MedcoreStore store, CancellationToken ct) =>
             Results.Ok(await store.AdminLaboratoriesAsync(Access(context), ct)));
         api.MapGet("/admin/users", async (HttpContext context, MedcoreStore store, string? search,

@@ -78,7 +78,7 @@ public sealed partial class MedcoreStore
         var org = ResolveSupplyOrganization(null, AccessPolicies.SupplyManagerOrganizationIds(access));
         if (body.Code?.Trim() is not { Length: > 0 and <= 60 } || body.Name?.Trim() is not { Length: > 0 and <= 200 }
             || body.Unit?.Trim() is not { Length: > 0 and <= 30 } || !SupplyCategories.Contains(body.Category)
-            || body.Minimum is < 0 or > 9999999999.99m || decimal.Round(body.Minimum, 2) != body.Minimum)
+            || !ValidStockMinimum(body.Minimum))
             throw new ApplicationFault(422, "Проверьте код, наименование, единицу измерения и минимальный остаток");
         await using var connection = await dataSource.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
@@ -106,6 +106,54 @@ public sealed partial class MedcoreStore
             return id;
         }
         catch (PostgresException e) when (e.SqlState == "23505") { throw new ApplicationFault(409, "Позиция уже есть на складе"); }
+    }
+
+    private static bool ValidStockMinimum(decimal minimum) =>
+        minimum is >= 0 and <= 9999999999.99m && decimal.Round(minimum, 2) == minimum;
+
+    // Меняется строка склада организации, а не общая номенклатура. null передаёт только DELETE.
+    public async Task ChangeStockAsync(UserAccess access, long id, decimal? minimum, string requestId, CancellationToken ct)
+    {
+        if (!AccessPolicies.CanManageSupplyOrders(access))
+            throw new ApplicationFault(403, "Нет доступа к изменению склада");
+        var org = ResolveSupplyOrganization(null, AccessPolicies.SupplyManagerOrganizationIds(access));
+        if (minimum.HasValue && !ValidStockMinimum(minimum.Value))
+            throw new ApplicationFault(422, "Проверьте минимальный остаток. Допустимо до двух знаков после запятой.");
+
+        await using var connection = await dataSource.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await SetAuditContext(connection, tx, access, requestId, ct);
+        var args = new Dictionary<string, object?> { ["org"] = org, ["id"] = id };
+        if (minimum.HasValue)
+        {
+            args["minimum"] = minimum.Value.ToString(CultureInfo.InvariantCulture);
+            if (await TxExecuteAsync(connection, tx, """
+                UPDATE project.supply_stock SET min_quantity = @minimum::numeric, updated_at = CURRENT_TIMESTAMP
+                WHERE organization_id = @org AND item_id = @id
+                """, args, ct) == 0)
+                throw new ApplicationFault(404, "Позиция не найдена на складе");
+        }
+        else
+        {
+            // Дожидаемся оформления параллельного заказа до проверки его строк.
+            var found = await TxScalarAsync(connection, tx, """
+                SELECT count(*) FROM (SELECT 1 FROM project.supply_stock
+                    WHERE organization_id = @org AND item_id = @id FOR UPDATE) locked
+                """, args, ct);
+            if (found == 0) throw new ApplicationFault(404, "Позиция не найдена на складе");
+            if (await TxExecuteAsync(connection, tx, """
+                DELETE FROM project.supply_stock
+                WHERE organization_id = @org AND item_id = @id AND quantity = 0
+                  AND NOT EXISTS (
+                    SELECT 1 FROM project.supply_order_items l
+                    JOIN project.supply_orders o ON o.id = l.order_id
+                    WHERE o.organization_id = @org AND l.item_id = @id)
+                """, args, ct) == 0)
+                throw new ApplicationFault(409, "Можно удалить только позицию без остатка и связанных заказов.");
+        }
+        await HospitalAuditAsync(connection, tx, access.UserId, minimum.HasValue ? "update" : "delete",
+            "supply_stock", id, requestId, minimum.HasValue ? ["min_quantity"] : ["organization_id", "item_id"], ct);
+        await tx.CommitAsync(ct);
     }
 
     // ---------- Остатки ----------
@@ -203,18 +251,21 @@ public sealed partial class MedcoreStore
             ["expected"] = request.ExpectedAt,
             ["item_ids"] = itemIds
         };
-        var known = await RowsAsync("""
-            SELECT item.id FROM project.supply_items item
-            WHERE item.id = ANY(@item_ids) AND item.is_active
-            """, parameters, cancellationToken);
-        if (known.Count != itemIds.Length)
-            throw new ApplicationFault(422, "Некоторые позиции не найдены в справочнике снабжения");
-
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         await SetAuditContext(connection, transaction, access, requestId, cancellationToken);
         try
         {
+            var known = await TxScalarAsync(connection, transaction, """
+                SELECT count(*) FROM (
+                    SELECT stock.item_id FROM project.supply_stock stock
+                    JOIN project.supply_items item ON item.id = stock.item_id
+                    WHERE stock.organization_id = @org AND stock.item_id = ANY(@item_ids) AND item.is_active
+                    ORDER BY stock.item_id FOR KEY SHARE OF stock
+                ) locked
+                """, parameters, cancellationToken);
+            if (known != itemIds.Length)
+                throw new ApplicationFault(422, "Некоторые позиции отсутствуют на складе организации");
             var orderId = await TxScalarAsync(connection, transaction, """
                 INSERT INTO project.supply_orders(organization_id, supplier, status, ordered_at, expected_at, note)
                 VALUES (@org, @supplier, 'ordered', CURRENT_TIMESTAMP, @expected::date, @note)
