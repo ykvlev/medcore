@@ -12,7 +12,6 @@ RUN dotnet publish backend/Medcore.Api/Medcore.Api.csproj -c Release -o /app --n
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app .
-COPY database/migrations/009_registration.sql /app/
 # Шрифт с кириллицей кладётся рядом с приложением: в образе .NET шрифтов нет,
 # а установка пакетов зависит от доступности репозиториев в сборочной сети.
 COPY backend/fonts/ /app/fonts/

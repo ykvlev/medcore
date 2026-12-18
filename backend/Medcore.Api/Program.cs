@@ -88,7 +88,6 @@ if (string.IsNullOrWhiteSpace(connectionString))
     connectionString = connection.ConnectionString;
 }
 var dataSource = NpgsqlDataSource.Create(connectionString);
-await RegistrationUpgrade.ApplyAsync(dataSource);
 builder.Services.AddSingleton(dataSource);
 builder.Services.AddDbContext<MedcoreDbContext>(options => options.UseNpgsql(dataSource));
 // Источники клиента настраиваются окружением: локально это Vite, при размещении —
